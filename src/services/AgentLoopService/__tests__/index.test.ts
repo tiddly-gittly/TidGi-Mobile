@@ -101,7 +101,7 @@ jest.mock('memeloop/mobile', () => ({
 import type { ChatMessage, ILLMProvider } from 'memeloop';
 
 import type { MobileAgentStorage } from '../../AgentStorageService';
-import { getMobileAgentLoopService, MobileAgentLoopService, observeActiveMobileAgentMessages, shutdownMobileAgentLoopService } from '..';
+import { getActiveMobileAgentLoopService, getMobileAgentLoopService, MobileAgentLoopService, observeActiveMobileAgentMessages, shutdownMobileAgentLoopService } from '..';
 
 function message(messageId: string, role: ChatMessage['role'], lamportClock: number): ChatMessage {
   return {
@@ -199,6 +199,18 @@ describe('MobileAgentLoopService', () => {
     expect(second).toBe(first);
     expect(factory).toHaveBeenCalledTimes(1);
     expect(mockRestoreGoals).toHaveBeenCalledTimes(1);
+  });
+
+  it('reads the current process service after configuration replacement and shutdown', async () => {
+    const create = () => new MobileAgentLoopService({} as ILLMProvider, 'phone-peer-id', createStorage());
+    const lookup = getActiveMobileAgentLoopService;
+    const first = await getMobileAgentLoopService('active-lookup:first', create);
+    expect(lookup()).toBe(first);
+    const second = await getMobileAgentLoopService('active-lookup:second', create);
+    expect(second).not.toBe(first);
+    expect(lookup()).toBe(second);
+    await shutdownMobileAgentLoopService();
+    expect(lookup()).toBeUndefined();
   });
 
   it('suspends the persisted goal before disposing the durable runtime', async () => {

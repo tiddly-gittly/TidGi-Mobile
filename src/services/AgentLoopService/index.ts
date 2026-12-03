@@ -751,6 +751,11 @@ export class MobileAgentLoopService {
 let singleton: { configurationIdentity: string; service: MobileAgentLoopService } | undefined;
 let singletonTransition: Promise<void> = Promise.resolve();
 
+/** Read the process-owned service without creating or reconfiguring it. */
+export function getActiveMobileAgentLoopService(): MobileAgentLoopService | undefined {
+  return singleton?.service;
+}
+
 /**
  * One durable runtime per effective provider/device configuration for the
  * process. Callers may mount and unmount multiple native views without

@@ -27,14 +27,14 @@ import {
   type GoalClient,
   type RemoteAgentExecutionTarget,
 } from 'memeloop/mobile';
-import { type FC, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import { type FC, useCallback, useEffect, useLayoutEffect, useMemo, useState, useSyncExternalStore } from 'react';
 import { useTranslation } from 'react-i18next';
 import { ScrollView, StyleSheet, Text, View } from 'react-native';
 import { Button, Dialog, IconButton, List, Menu, Portal, useTheme } from 'react-native-paper';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import type { RootStackParameterList } from '../../App';
-import { type MobileAgentLoopService, observeActiveMobileAgentMessages } from '../../services/AgentLoopService';
+import { getActiveMobileAgentLoopService, type MobileAgentLoopService, observeActiveMobileAgentMessages } from '../../services/AgentLoopService';
 import { getConfiguredMobileAgentLoopService } from '../../services/AgentLoopService/configuredRuntime';
 import { mobileAgentStorage } from '../../services/AgentStorageService';
 import { deviceNetworkService } from '../../services/DeviceNetworkService';
@@ -57,13 +57,12 @@ import { exportStoredMessage } from './messageExport';
 import { RemoteAgentPicker } from './RemoteAgentPicker';
 import { mobileExecutionTarget, MobileRemoteExecutionAdapter } from './remoteExecutionAdapter';
 import { useConversationBranches } from './useConversationBranches';
+import { LOCAL_EXECUTION_TARGET_ID, REMOTE_EXECUTION_TARGET_PREFIX, selectMobileExecutionTarget, useExecutionTargetSelection } from './useExecutionTargetSelection';
 import { useLocalGoalAvailability } from './useLocalGoalAvailability';
 import { useMobileExecutionSnapshot } from './useMobileExecutionSnapshot';
 import { useRemoteConversationSync } from './useRemoteConversationSync';
 import { useSessionResource } from './useSessionResource';
 
-const LOCAL_EXECUTION_TARGET_ID = 'local';
-const REMOTE_EXECUTION_TARGET_PREFIX = 'peer:';
 const INITIAL_CONVERSATION_ID = 'memeloop:primary';
 const DEFAULT_AGENT_DEFINITION_ID = 'memeloop:general-assistant';
 
@@ -89,16 +88,6 @@ function safeAgentFailure(error: unknown): AgentRunFailure {
   return error instanceof AgentRunFailure ? error : new AgentRunFailure(agentRunErrorFromUnknown(error));
 }
 
-function useMobileLoopService() {
-  const activeServiceReference = useRef<MobileAgentLoopService | undefined>(undefined);
-  const getLoopService = useCallback(async (): Promise<MobileAgentLoopService> => {
-    const service = await getConfiguredMobileAgentLoopService();
-    activeServiceReference.current = service;
-    return service;
-  }, []);
-  return { activeServiceReference, getLoopService };
-}
-
 interface AgentChatSessionProps {
   activeExecutionTargetId: string;
   agentLoopDevices: readonly Device[];
@@ -117,7 +106,7 @@ function AgentChatSession({
   onConversationChange,
 }: AgentChatSessionProps) {
   const [sessionStartError, setSessionStartError] = useState<Error>();
-  const { activeServiceReference, getLoopService } = useMobileLoopService();
+  const getLoopService = getConfiguredMobileAgentLoopService;
 
   const remoteClient = useCallback((peerId: string) =>
     createAgentDeviceRpcClient({
@@ -130,7 +119,7 @@ function AgentChatSession({
     const adapter = getMobileExecutionRuntime({
       createId: createPortableRequestId,
       createRemoteClient: remoteClient,
-      getActiveLocalLoopService: () => activeServiceReference.current,
+      getActiveLocalLoopService: getActiveMobileAgentLoopService,
       getLocalLoopService: getLoopService,
       localPeerId,
       storage: mobileAgentStorage,
@@ -174,12 +163,7 @@ function AgentChatSession({
   );
   useSessionResource(timelineController);
 
-  useEffect(() => {
-    const existing = executionAdapter.getSnapshot(conversationId).target;
-    const target = existing ?? mobileExecutionTarget(activeExecutionTargetId);
-    if (!existing) executionAdapter.switchTarget(conversationId, target);
-    setActiveExecutionTargetId(target.kind === 'remote' ? remoteExecutionTargetId(target.peerId) : LOCAL_EXECUTION_TARGET_ID);
-  }, [activeExecutionTargetId, conversationId, executionAdapter, setActiveExecutionTargetId]);
+  useExecutionTargetSelection(executionAdapter, conversationId, activeExecutionTargetId, setActiveExecutionTargetId);
 
   useEffect(() => {
     let mounted = true;
@@ -408,8 +392,7 @@ function AgentChatSessionView({
     executionTargets,
     activeExecutionTarget: mobileExecutionTarget(activeExecutionTargetId),
     setExecutionTarget: async (target: RemoteAgentExecutionTarget, options?: { restartCurrentTurn?: boolean }) => {
-      executionAdapter.switchTarget(conversationId, target);
-      setActiveExecutionTargetId(target.kind === 'local' ? LOCAL_EXECUTION_TARGET_ID : remoteExecutionTargetId(target.peerId));
+      selectMobileExecutionTarget(executionAdapter, conversationId, target, setActiveExecutionTargetId);
       if (!options?.restartCurrentTurn) return;
       const latestTurnId = await mobileAgentStorage.getLatestVisibleTurnId(conversationId);
       if (latestTurnId) await baseAdapter.retryTurn(latestTurnId);
