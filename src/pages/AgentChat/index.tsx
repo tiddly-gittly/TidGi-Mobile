@@ -51,6 +51,7 @@ import {
 import { MobileConversationDirectoryController, mobileConversationDirectoryErrorMessageKey } from './conversationDirectory';
 import { ConversationSettings } from './ConversationSettings';
 import { resolveMobileAgentErrorPresentation } from './errorPresentation';
+import { getMobileExecutionRuntime } from './executionRuntime';
 import { formatMobileTimelineTimestamp, mobileMessageRoleKey } from './localizedFormatting';
 import { exportStoredMessage } from './messageExport';
 import { RemoteAgentPicker } from './RemoteAgentPicker';
@@ -126,7 +127,7 @@ function AgentChatSession({
     }), []);
 
   const [executionAdapter] = useState(() => {
-    const adapter = new MobileRemoteExecutionAdapter({
+    const adapter = getMobileExecutionRuntime({
       createId: createPortableRequestId,
       createRemoteClient: remoteClient,
       getActiveLocalLoopService: () => activeServiceReference.current,
@@ -137,7 +138,7 @@ function AgentChatSession({
         await deviceNetworkService.syncWithDevice(peerId, { conversationIds: [targetConversationId], signal });
       },
     });
-    adapter.switchTarget(conversationId, mobileExecutionTarget(activeExecutionTargetId));
+    if (!adapter.getSnapshot(conversationId).target) adapter.switchTarget(conversationId, mobileExecutionTarget(activeExecutionTargetId));
     return adapter;
   });
 
@@ -172,11 +173,13 @@ function AgentChatSession({
     [clients.timelineClient],
   );
   useSessionResource(timelineController);
-  useSessionResource(executionAdapter);
 
   useEffect(() => {
-    executionAdapter.switchTarget(conversationId, mobileExecutionTarget(activeExecutionTargetId));
-  }, [activeExecutionTargetId, conversationId, executionAdapter]);
+    const existing = executionAdapter.getSnapshot(conversationId).target;
+    const target = existing ?? mobileExecutionTarget(activeExecutionTargetId);
+    if (!existing) executionAdapter.switchTarget(conversationId, target);
+    setActiveExecutionTargetId(target.kind === 'remote' ? remoteExecutionTargetId(target.peerId) : LOCAL_EXECUTION_TARGET_ID);
+  }, [activeExecutionTargetId, conversationId, executionAdapter, setActiveExecutionTargetId]);
 
   useEffect(() => {
     let mounted = true;

@@ -300,6 +300,7 @@ export class MobileRemoteExecutionAdapter {
     const { generation } = this.coordinator.getSnapshot(conversationId);
     const definitionId = await this.definitionId(conversationId, signal);
     const target = this.currentTarget(conversationId, generation);
+    // Once admitted, only an explicit cancel or target change owns the run lifetime.
     return this.coordinator.execute({
       target,
       provenance: this.coordinator.prepareProvenance({
@@ -309,7 +310,7 @@ export class MobileRemoteExecutionAdapter {
       message,
       ...(attachment === undefined ? {} : { attachment }),
       ...(wikiTiddlers === undefined ? {} : { wikiTiddlers }),
-    }, { signal });
+    });
   }
 
   /** Resume the staged branch through the same coordinator and durable turn identity. */
@@ -362,7 +363,7 @@ export class MobileRemoteExecutionAdapter {
         turnId: request.newTurnId,
       }),
       sourceTurnId: request.turnId,
-    }, { signal });
+    });
     return this.requireMutation(request.requestId, fingerprint, 'retry');
   }
 
