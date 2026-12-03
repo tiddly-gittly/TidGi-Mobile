@@ -6,8 +6,8 @@ settings:
 
 overrides:
   '@memeloop/libp2p': 0.3.5
-  memeloop: 0.3.16
-  '@memeloop/react-ui': 0.2.17
+  memeloop: 0.3.17
+  '@memeloop/react-ui': 0.2.18
 
 importers:
 
@@ -21,10 +21,10 @@ importers:
         version: 15.0.3(expo-font@14.0.11(expo@54.0.33(@babel/core@7.26.8(supports-color@8.1.1))(react-native-webview@13.15.0(react-native@0.81.5(@babel/core@7.26.8(supports-color@8.1.1))(@types/react@19.1.17)(react@19.1.0)(supports-color@8.1.1))(react@19.1.0))(react-native@0.81.5(@babel/core@7.26.8(supports-color@8.1.1))(@types/react@19.1.17)(react@19.1.0)(supports-color@8.1.1))(react@19.1.0)(supports-color@8.1.1))(react-native@0.81.5(@babel/core@7.26.8(supports-color@8.1.1))(@types/react@19.1.17)(react@19.1.0)(supports-color@8.1.1))(react@19.1.0))(react-native@0.81.5(@babel/core@7.26.8(supports-color@8.1.1))(@types/react@19.1.17)(react@19.1.0)(supports-color@8.1.1))(react@19.1.0)
       '@memeloop/libp2p':
         specifier: 0.3.5
-        version: 0.3.5(memeloop@0.3.16(@ai-sdk/openai@4.0.20(zod@4.4.3)))
+        version: 0.3.5(memeloop@0.3.17(@ai-sdk/openai@4.0.20(zod@4.4.3)))
       '@memeloop/react-ui':
-        specifier: 0.2.17
-        version: 0.2.17(4f5cdb12ae59e4080d62839af953a511)
+        specifier: 0.2.18
+        version: 0.2.18(b8f5e6cf831af47653600428a9eef3ea)
       '@noble/ed25519':
         specifier: ^2.2.3
         version: 2.3.0
@@ -161,8 +161,8 @@ importers:
         specifier: ^4.17.21
         version: 4.17.21
       memeloop:
-        specifier: 0.3.16
-        version: 0.3.16(@ai-sdk/openai@4.0.20(zod@4.4.3))
+        specifier: 0.3.17
+        version: 0.3.17(@ai-sdk/openai@4.0.20(zod@4.4.3))
       p-timeout:
         specifier: ^6.1.4
         version: 6.1.4
@@ -2572,10 +2572,10 @@ packages:
   '@memeloop/libp2p@0.3.5':
     resolution: {integrity: sha512-lgK+LSx3hhmJKSS8aQS1AS4TY3xlWCAu11A2lqlXi31nNIpJDroSHTGeUObVgXknYrA0aFj3LOPpyh3tY/3PLA==}
     peerDependencies:
-      memeloop: 0.3.16
+      memeloop: 0.3.17
 
-  '@memeloop/react-ui@0.2.17':
-    resolution: {integrity: sha512-q9QrrzWPy1C6E89vtBHIfelwK1axJZ6v5eEZooN1RNLB7uFF99Jtzt+X0qcS+wJuLRmFqx1mVFIyPquwz7ANaw==}
+  '@memeloop/react-ui@0.2.18':
+    resolution: {integrity: sha512-lkBQHYgRVyRf9bMJ9nt+SgQ0xIAfpwZ1PD8+bvj1Fi1aGhFJJgBTTtxbKC7bebtjnsmjY6ulLd/Tk4ph7x6KEw==}
     peerDependencies:
       '@assistant-ui/react': ^0.15.16
       '@emotion/react': '>=11.0.0 <12.0.0'
@@ -2587,7 +2587,7 @@ packages:
       '@rjsf/utils': '>=6.0.0'
       '@rjsf/validator-ajv8': '>=6.0.0'
       material-ui-cron: '>=2.0.0'
-      memeloop: 0.3.16
+      memeloop: 0.3.17
       react: '>=18.0.0'
       react-dom: '>=18.0.0'
       react-native: '>=0.78.0'
@@ -7346,8 +7346,8 @@ packages:
   mdn-data@2.0.14:
     resolution: {integrity: sha512-dn6wd0uw5GsdswPFfsgMp5NSB0/aDe6fK94YJV/AJDYXL6HVLWBsxeq7js7Ad+mU2K9LAlwpk6kN2D5mwCPVow==}
 
-  memeloop@0.3.16:
-    resolution: {integrity: sha512-GC8bQfsDhDztXclQ54JcgZLxdszpApwYjRbvf6x0OC9ol/VMYGpnBhhIjthWa6LeUi1mRMybrYBS4xQQvEMCYQ==}
+  memeloop@0.3.17:
+    resolution: {integrity: sha512-O1JtZpojiw5SGRTTBn5I691C4dg/r6riiUIJfQGUNZhINw/J6bPeXTIb9m1uFREvnsdW8Erad0kfj9HRcyDG9w==}
     peerDependencies:
       '@ai-sdk/anthropic': ^4.0.19
       '@ai-sdk/azure': ^4.0.0
@@ -12609,7 +12609,7 @@ snapshots:
       - bufferutil
       - utf-8-validate
 
-  '@memeloop/libp2p@0.3.5(memeloop@0.3.16(@ai-sdk/openai@4.0.20(zod@4.4.3)))':
+  '@memeloop/libp2p@0.3.5(memeloop@0.3.17(@ai-sdk/openai@4.0.20(zod@4.4.3)))':
     dependencies:
       '@chainsafe/libp2p-noise': 17.0.0
       '@chainsafe/libp2p-yamux': 8.0.1
@@ -12629,13 +12629,13 @@ snapshots:
       '@multiformats/multiaddr-matcher': 3.0.2
       '@noble/hashes': 2.4.0
       libp2p: 3.3.11
-      memeloop: 0.3.16(@ai-sdk/openai@4.0.20(zod@4.4.3))
+      memeloop: 0.3.17(@ai-sdk/openai@4.0.20(zod@4.4.3))
       uint8arrays: 6.1.1
     transitivePeerDependencies:
       - bufferutil
       - utf-8-validate
 
-  '@memeloop/react-ui@0.2.17(4f5cdb12ae59e4080d62839af953a511)':
+  '@memeloop/react-ui@0.2.18(b8f5e6cf831af47653600428a9eef3ea)':
     dependencies:
       '@assistant-ui/react': 0.15.17(@types/react@19.1.17)(immer@10.1.1)(react-dom@18.2.0(react@19.1.0))(react@19.1.0)(use-sync-external-store@1.2.2(react@19.1.0))
       '@emotion/react': 11.14.0(@types/react@19.1.17)(react@19.1.0)(supports-color@8.1.1)
@@ -12643,7 +12643,7 @@ snapshots:
       '@mui/icons-material': 9.4.0(@mui/material@9.4.0(@emotion/react@11.14.0(@types/react@19.1.17)(react@19.1.0)(supports-color@8.1.1))(@emotion/styled@11.14.1(@emotion/react@11.14.0(@types/react@19.1.17)(react@19.1.0)(supports-color@8.1.1))(@types/react@19.1.17)(react@19.1.0)(supports-color@8.1.1))(@types/react@19.1.17)(react-dom@18.2.0(react@19.1.0))(react@19.1.0))(@types/react@19.1.17)(react@19.1.0)
       '@mui/material': 9.4.0(@emotion/react@11.14.0(@types/react@19.1.17)(react@19.1.0)(supports-color@8.1.1))(@emotion/styled@11.14.1(@emotion/react@11.14.0(@types/react@19.1.17)(react@19.1.0)(supports-color@8.1.1))(@types/react@19.1.17)(react@19.1.0)(supports-color@8.1.1))(@types/react@19.1.17)(react-dom@18.2.0(react@19.1.0))(react@19.1.0)
       markdown-to-jsx: 9.8.2(react-native@0.81.5(@babel/core@7.26.8(supports-color@8.1.1))(@types/react@19.1.17)(react@19.1.0)(supports-color@8.1.1))(react@19.1.0)
-      memeloop: 0.3.16(@ai-sdk/openai@4.0.20(zod@4.4.3))
+      memeloop: 0.3.17(@ai-sdk/openai@4.0.20(zod@4.4.3))
       morphdom: 2.7.7
       react: 19.1.0
     optionalDependencies:
@@ -18270,7 +18270,7 @@ snapshots:
 
   mdn-data@2.0.14: {}
 
-  memeloop@0.3.16(@ai-sdk/openai@4.0.20(zod@4.4.3)):
+  memeloop@0.3.17(@ai-sdk/openai@4.0.20(zod@4.4.3)):
     dependencies:
       '@types/json-schema': 7.0.15
       acorn: 8.17.0

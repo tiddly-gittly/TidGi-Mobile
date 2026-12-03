@@ -4,8 +4,8 @@ packages:
 
 overrides:
   '@memeloop/libp2p': 0.3.5
-  memeloop: 0.3.16
-  '@memeloop/react-ui': 0.2.17
+  memeloop: 0.3.17
+  '@memeloop/react-ui': 0.2.18
 
 allowBuilds:
   '@ipshipyard/node-datachannel': true
@@ -24,6 +24,8 @@ peerDependencyRules:
     memeloop: '>=0.3.0'
 
 minimumReleaseAgeExclude:
+  - 'memeloop@0.3.17'
+  - '@memeloop/react-ui@0.2.18'
   - 'memeloop@0.3.16'
   - '@memeloop/react-ui@0.2.17'
   - 'memeloop@0.3.15'
