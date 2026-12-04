@@ -454,7 +454,7 @@
     "AutoOpenDefaultWikiDescription": "Automatically opens the default wiki when the app is opened, saving you from clicking on the list page.",
     "ClearServerList": "Clear Server List",
     "DeviceNetwork": "Device Network",
-    "ExternalAPI": "External AI provider",
+    "ExternalAPI": "AI token providers",
     "DeviceNetworkDescription": "Discover nearby devices, confirm local pairing codes, and manage trusted MemeLoop devices.",
     "SyncNowDescription": "Try to synchronize all wikis immediately, as long as they have a connectable server now.",
     "RegisterBackgroundSyncTask": "Register Background Sync Task",

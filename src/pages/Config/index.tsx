@@ -80,6 +80,7 @@ export const Config: FC<StackScreenProps<RootStackParameterList, 'Config'>> = ({
       <PreferencesList
         ref={listReference}
         testID='config-screen'
+        keyboardShouldPersistTaps='handled'
         sections={visibleSections}
         keyExtractor={(item) => (item as { key: string }).key}
         ListHeaderComponent={

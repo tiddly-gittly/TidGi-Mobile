@@ -205,6 +205,7 @@ function ExternalAPIItem() {
   const [baseURL, setBaseURL] = useState('');
   const [apiKey, setAPIKey] = useState('');
   const [provider, setProvider] = useState('');
+  const [showProviderSuggestions, setShowProviderSuggestions] = useState(false);
   const [model, setModel] = useState('');
   const [wireModel, setWireModel] = useState('');
   const [apiMode, setApiMode] = useState<'chat-completions' | 'responses' | ''>('');
@@ -264,11 +265,28 @@ function ExternalAPIItem() {
         label={t('ExternalAPI.APIKey')}
         autoCapitalize='none'
         autoCorrect={false}
+        secureTextEntry
         value={apiKey}
         onChangeText={setAPIKey}
       />
-      <TextInput mode='outlined' label={t('ExternalAPI.Provider')} value={provider} onChangeText={setProvider} autoCapitalize='none' />
-      {providerSuggestions.length > 0 && (
+      <TextInput
+        mode='outlined'
+        label={t('ExternalAPI.Provider')}
+        value={provider}
+        autoCapitalize='none'
+        autoCorrect={false}
+        onFocus={() => {
+          setShowProviderSuggestions(true);
+        }}
+        onBlur={() => {
+          setShowProviderSuggestions(false);
+        }}
+        onChangeText={value => {
+          setProvider(value);
+          setShowProviderSuggestions(true);
+        }}
+      />
+      {showProviderSuggestions && providerSuggestions.length > 0 && (
         <View accessibilityLabel={t('ExternalAPI.OfficialProviders')} style={styles.deviceNetworkChips}>
           {providerSuggestions.map(item => (
             <Chip
@@ -277,6 +295,7 @@ function ExternalAPIItem() {
               selected={provider === item.id}
               onPress={() => {
                 setProvider(item.id);
+                setShowProviderSuggestions(false);
               }}
             >
               {item.name}
