@@ -97,7 +97,7 @@ Then('I should see the theme segmented buttons', async () => {
   await waitForElement(by.id('theme-segmented-buttons'), UI_TIMEOUT, 'theme-segmented-buttons on config screen', 'visible');
 });
 
-When(/^I tap the "([^"]+)" theme button$/, async (label: string) => {
+When(/^I tap the "([^"]+)" (?:theme button|settings entry)$/, async (label: string) => {
   await waitFor(element(by.text(label)))
     .toBeVisible()
     .withTimeout(UI_TIMEOUT);
@@ -188,16 +188,46 @@ Then('I should see the language section header', async () => {
 
 // ── MemeLoop device network ─────────────────────────────────────────────────
 
+async function openDeviceNetworkAdvancedSettings() {
+  try {
+    await waitFor(element(by.id('device-network-advanced'))).toExist().withTimeout(600);
+  } catch {
+    await scrollConfigUntilTestIdIsVisible('device-network-advanced-toggle');
+    await element(by.id('device-network-advanced-toggle')).tap();
+    await waitFor(element(by.id('device-network-advanced'))).toExist().withTimeout(UI_TIMEOUT);
+  }
+}
+
+When('I open advanced MemeLoop device settings', openDeviceNetworkAdvancedSettings);
+
 Then('I should see the local MemeLoop device identity', async () => {
+  await openDeviceNetworkAdvancedSettings();
   await scrollConfigUntilTestIdIsVisible('device-network-local-device');
 });
 
-Then('I should see the signed MemeLoop pairing invite action', async () => {
-  await scrollConfigUntilTestIdIsVisible('device-network-generate-pairing-invite');
+Then('I should see the MemeLoop pairing availability', async () => {
+  await openDeviceNetworkAdvancedSettings();
+  await scrollConfigUntilTestIdIsVisible('device-network-discovery-status');
 });
 
 Then('I should see the MemeLoop pairing scanner entry', async () => {
-  await scrollConfigUntilTestIdIsVisible('device-network-pairing-invite-scanner');
+  await element(by.id('config-detail-device-network')).scrollTo('top');
+  await scrollConfigUntilTestIdIsVisible('device-network-scan-invite');
+});
+
+When('I open the MemeLoop paste invite form', async () => {
+  await scrollConfigUntilTestIdIsVisible('device-network-paste-invite');
+  await element(by.id('device-network-paste-invite')).tap();
+});
+
+Then('I should see the MemeLoop paste invite input', async () => {
+  await waitFor(element(by.id('device-network-pairing-invite-input'))).toExist().withTimeout(UI_TIMEOUT);
+  await scrollConfigUntilTestIdIsVisible('device-network-pair-invite');
+});
+
+When('I return to the MemeLoop connection choices', async () => {
+  await scrollConfigUntilTestIdIsVisible('device-network-pairing-back');
+  await element(by.id('device-network-pairing-back')).tap();
 });
 
 When(/^I clear and type "([^"]*)" into the username field$/, async (text: string) => {

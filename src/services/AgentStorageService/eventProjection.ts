@@ -12,6 +12,7 @@ import {
   normalizeCanonicalConversationEvent,
   projectConversationMessageForList,
 } from 'memeloop';
+import { createMessageDetailTextProjection, shouldIndexMessageDetail } from 'memeloop/mobile';
 import { compareMessageCursor, type ConversationMessageCursor, messageCursor } from 'memeloop/mobile';
 import { persistCausalClock, readCausalClockHighWatermarks } from './causalClock';
 import { type AgentSqlDatabase } from './storagePort';
@@ -160,8 +161,9 @@ export class MobileEventProjection {
     );
     const visible = !tombstone && message.hidden !== true;
     const messageJson = strictJson(message);
+    const canonicalBytes = Buffer.byteLength(messageJson, 'utf8');
     const projectedMessageJson = strictJson(
-      projectConversationMessageForList(message, MESSAGE_DISPLAY_ITEM_BYTE_LIMIT),
+      projectConversationMessageForList(message, MESSAGE_DISPLAY_ITEM_BYTE_LIMIT, { detailAvailable: true }),
     );
     const result = await database.runAsync(
       `INSERT OR IGNORE INTO messages (
@@ -193,6 +195,15 @@ export class MobileEventProjection {
       if (!existing || existing.messageJson !== messageJson) throw new Error('conversation_message_projection_conflict');
       return undefined;
     }
+    if (visible && shouldIndexMessageDetail(message, canonicalBytes)) {
+      const detail = createMessageDetailTextProjection(message);
+      await database.runAsync('INSERT OR REPLACE INTO message_display_details (conversationId, messageId, displayDetailText, displayDetailIndex) VALUES (?, ?, ?, ?)', [
+        message.conversationId,
+        message.messageId,
+        detail.bytes,
+        JSON.stringify(detail.index),
+      ]);
+    }
     if (visible) {
       const references = new Map<string, AttachmentReference>();
       for (const reference of event.message.attachments ?? []) references.set(reference.contentHash, reference);
@@ -217,6 +228,16 @@ export class MobileEventProjection {
     database: AgentSqlDatabase,
     event: Extract<ConversationEvent, { kind: 'metadataPatch' }>,
   ): Promise<void> {
+    if (event.patch.avatar !== undefined) {
+      await database.runAsync('DELETE FROM conversation_attachment_references WHERE conversationId = ? AND messageId = ?', [event.conversationId, '@avatar']);
+      if (event.patch.avatar) {
+        await database.runAsync('INSERT OR IGNORE INTO conversation_attachment_references (conversationId, contentHash, messageId) VALUES (?, ?, ?)', [
+          event.conversationId,
+          event.patch.avatar.contentHash,
+          '@avatar',
+        ]);
+      }
+    }
     const existingRow = await database.getFirstAsync<{ metadataJson: string }>(
       'SELECT metadataJson FROM conversations WHERE conversationId = ?',
       [event.conversationId],
@@ -357,6 +378,8 @@ export class MobileEventProjection {
         title: existing?.title ?? 'Mobile conversation',
         ...(existing?.instanceDelta ? { instanceDelta: existing.instanceDelta } : {}),
         ...(existing?.sourceChannel ? { sourceChannel: existing.sourceChannel } : {}),
+        ...(existing?.avatar === undefined ? {} : { avatar: existing.avatar }),
+        ...(existing?.shortName === undefined ? {} : { shortName: existing.shortName }),
       };
       await database.runAsync(
         `INSERT INTO conversations (conversationId, lastMessageTimestamp, metadataJson) VALUES (?, ?, ?)
@@ -383,6 +406,8 @@ export class MobileEventProjection {
       ...(existing?.instanceDelta ? { instanceDelta: existing.instanceDelta } : {}),
       isUserInitiated: existing?.isUserInitiated ?? true,
       ...(existing?.sourceChannel ? { sourceChannel: existing.sourceChannel } : {}),
+      ...(existing?.avatar === undefined ? {} : { avatar: existing.avatar }),
+      ...(existing?.shortName === undefined ? {} : { shortName: existing.shortName }),
     };
     await database.runAsync(
       `INSERT INTO conversations (conversationId, lastMessageTimestamp, metadataJson) VALUES (?, ?, ?)
@@ -419,6 +444,8 @@ export class MobileEventProjection {
       ...(existing?.instanceDelta ? { instanceDelta: existing.instanceDelta } : {}),
       isUserInitiated: existing?.isUserInitiated ?? true,
       ...(existing?.sourceChannel ? { sourceChannel: existing.sourceChannel } : {}),
+      ...(existing?.avatar === undefined ? {} : { avatar: existing.avatar }),
+      ...(existing?.shortName === undefined ? {} : { shortName: existing.shortName }),
     };
     await database.runAsync(
       `INSERT INTO conversations (conversationId, lastMessageTimestamp, metadataJson) VALUES (?, ?, ?)

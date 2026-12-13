@@ -3,10 +3,13 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import type { Device, LocalDeviceIdentity, LocalPairingRequestOptions, PairingSession, SyncResult } from 'memeloop';
 
 import { type DeviceNetworkCloudStatus, deviceNetworkService } from './index';
+import type { LanDiscoveryStatus } from './lanDiscovery';
 
 export interface UseDeviceNetworkResult {
   started: boolean;
+  initializing: boolean;
   pairingInviteAvailable: boolean;
+  discoveryStatus?: LanDiscoveryStatus;
   localDevice?: Device;
   devices: Device[];
   pairingSessions: PairingSession[];
@@ -16,6 +19,7 @@ export interface UseDeviceNetworkResult {
   createPairingInvite(): Promise<string>;
   requestLocalPairing(peerId: string, options?: LocalPairingRequestOptions): Promise<PairingSession>;
   requestPairingInvite(serializedInvite: string): Promise<PairingSession>;
+  connectDeviceAddress(peerId: string, options: LocalPairingRequestOptions): Promise<void>;
   acceptPairing(sessionId: string): Promise<void>;
   rejectPairing(sessionId: string): Promise<void>;
   removeTrustedDevice(peerId: string): Promise<void>;
@@ -24,54 +28,71 @@ export interface UseDeviceNetworkResult {
 }
 
 export function useDeviceNetwork(): UseDeviceNetworkResult {
+  const [discoveryStatus, setDiscoveryStatus] = useState<LanDiscoveryStatus>(deviceNetworkService.lanDiscovery.getStatus());
   const [started, setStarted] = useState(false);
+  const [initializing, setInitializing] = useState(true);
   const [localDevice, setLocalDevice] = useState<Device | undefined>();
   const [devices, setDevices] = useState<Device[]>([]);
   const [pairingSessions, setPairingSessions] = useState<PairingSession[]>([]);
   const [cloudStatus, setCloudStatus] = useState(deviceNetworkService.getCloudStatus());
   const [error, setError] = useState<Error | undefined>();
   const mountedReference = useRef(false);
+  const refreshGeneration = useRef(0);
+  const subscriptions = useRef<(() => void)[]>([]);
 
   const refresh = useCallback(async () => {
-    await deviceNetworkService.start();
-    const [local, nextDevices, nextPairingSessions] = await Promise.all([
-      deviceNetworkService.getLocalDevice(),
-      deviceNetworkService.listDevices(),
-      deviceNetworkService.listPairingSessions(),
-    ]);
-    if (!mountedReference.current) return;
-    setLocalDevice(local);
-    setDevices(nextDevices);
-    setPairingSessions(nextPairingSessions);
-    setStarted(true);
+    const generation = ++refreshGeneration.current;
+    const isCurrent = () => mountedReference.current && generation === refreshGeneration.current;
+    if (mountedReference.current) {
+      setInitializing(true);
+      setError(undefined);
+    }
+    try {
+      await deviceNetworkService.start();
+      if (!isCurrent()) return;
+      // A retry after failed startup must install observers too.
+      if (subscriptions.current.length === 0) {
+        subscriptions.current.push(deviceNetworkService.observeDevices(nextDevices => {
+          if (mountedReference.current) setDevices(nextDevices);
+        }));
+        subscriptions.current.push(deviceNetworkService.observePairingSessions(nextSessions => {
+          if (mountedReference.current) setPairingSessions(nextSessions);
+        }));
+      }
+      const [local, nextDevices, nextPairingSessions] = await Promise.all([
+        deviceNetworkService.getLocalDevice(),
+        deviceNetworkService.listDevices(),
+        deviceNetworkService.listPairingSessions(),
+      ]);
+      if (!isCurrent()) return;
+      setLocalDevice(local);
+      setDevices(nextDevices);
+      setPairingSessions(nextPairingSessions);
+      setStarted(true);
+    } catch (refreshError) {
+      if (mountedReference.current && generation === refreshGeneration.current) {
+        setError(refreshError instanceof Error ? refreshError : new Error(String(refreshError)));
+      }
+      throw refreshError;
+    } finally {
+      if (mountedReference.current && generation === refreshGeneration.current) setInitializing(false);
+    }
   }, []);
 
   useEffect(() => {
     mountedReference.current = true;
-    let unsubscribe: (() => void) | undefined;
-    let unsubscribePairingSessions: (() => void) | undefined;
-    const unsubscribeCloudStatus = deviceNetworkService.observeCloudStatus(setCloudStatus);
-    void (async () => {
-      try {
-        await refresh();
-        if (!mountedReference.current) return;
-        unsubscribe = deviceNetworkService.observeDevices((nextDevices) => {
-          if (mountedReference.current) setDevices(nextDevices);
-        });
-        unsubscribePairingSessions = deviceNetworkService.observePairingSessions((nextSessions) => {
-          if (mountedReference.current) setPairingSessions(nextSessions);
-        });
-      } catch (startError) {
-        if (mountedReference.current) {
-          setError(startError instanceof Error ? startError : new Error(String(startError)));
-        }
-      }
-    })();
+    const unsubscribeDiscovery = deviceNetworkService.lanDiscovery.observe(setDiscoveryStatus);
+    const unsubscribeCloudStatus = deviceNetworkService.observeCloudStatus(status => {
+      if (mountedReference.current) setCloudStatus(status);
+    });
+    void refresh().catch(() => undefined);
     return () => {
       mountedReference.current = false;
-      unsubscribe?.();
-      unsubscribePairingSessions?.();
+      refreshGeneration.current += 1;
+      for (const unsubscribe of subscriptions.current) unsubscribe();
+      subscriptions.current = [];
       unsubscribeCloudStatus();
+      unsubscribeDiscovery();
     };
   }, [refresh]);
 
@@ -79,6 +100,11 @@ export function useDeviceNetwork(): UseDeviceNetworkResult {
     const session = await deviceNetworkService.requestLocalPairing(peerId, options);
     await refresh();
     return session;
+  }, [refresh]);
+
+  const connectDeviceAddress = useCallback(async (peerId: string, options: LocalPairingRequestOptions) => {
+    await deviceNetworkService.connectDeviceAddress(peerId, options);
+    await refresh();
   }, [refresh]);
 
   const createPairingInvite = useCallback(() => deviceNetworkService.createPairingInvite(), []);
@@ -117,6 +143,8 @@ export function useDeviceNetwork(): UseDeviceNetworkResult {
 
   return {
     started,
+    discoveryStatus,
+    initializing,
     pairingInviteAvailable: deviceNetworkService.canCreatePairingInvite(),
     localDevice,
     devices,
@@ -127,6 +155,7 @@ export function useDeviceNetwork(): UseDeviceNetworkResult {
     createPairingInvite,
     requestLocalPairing,
     requestPairingInvite,
+    connectDeviceAddress,
     acceptPairing,
     rejectPairing,
     removeTrustedDevice,

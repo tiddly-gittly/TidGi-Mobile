@@ -3,7 +3,7 @@
     "name": "TidGi",
     "scheme": "tidgi",
     "slug": "tidgi-mobile",
-    "version": "0.12.5",
+    "version": "0.12.6",
     "orientation": "portrait",
     "icon": "./assets/icon.png",
     "userInterfaceStyle": "automatic",
@@ -26,16 +26,19 @@
           "NSAllowsLocalNetworking": true
         },
         "NSCameraUsageDescription": "Allow $(PRODUCT_NAME) to access camera to Scan QR code.",
-        "NSLocalNetworkUsageDescription": "Allow $(PRODUCT_NAME) to connect directly to your trusted MemeLoop devices on the local network.",
+        "NSLocalNetworkUsageDescription": "Allow $(PRODUCT_NAME) to find nearby TidGi devices and pair with them on your local network.",
         "NSMicrophoneUsageDescription": "Allow $(PRODUCT_NAME) to access your microphone",
         "UIBackgroundModes": [
           "fetch"
+        ],
+        "NSBonjourServices": [
+          "_memeloop._tcp"
         ]
       },
       "bundleIdentifier": "ren.onetwo.tidgi.mobile"
     },
     "android": {
-      "versionCode": 20,
+      "versionCode": 21,
       "adaptiveIcon": {
         "foregroundImage": "./assets/icon.png",
         "backgroundColor": "#ffffff"
@@ -46,7 +49,8 @@
         "android.permission.ACCESS_WIFI_STATE",
         "android.permission.READ_EXTERNAL_STORAGE",
         "android.permission.WRITE_EXTERNAL_STORAGE",
-        "android.permission.MANAGE_EXTERNAL_STORAGE"
+        "android.permission.MANAGE_EXTERNAL_STORAGE",
+        "android.permission.CHANGE_WIFI_MULTICAST_STATE"
       ],
       "package": "ren.onetwo.tidgi.mobile.test"
     },

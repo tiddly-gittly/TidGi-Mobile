@@ -11,6 +11,7 @@ import {
 import { randomUUID } from 'expo-crypto';
 import * as SecureStore from 'expo-secure-store';
 import {
+  assertDeviceRpcRequest,
   buildDeviceHeartbeatMessage,
   CloudDeviceFetchClient,
   type CloudDeviceRecord,
@@ -35,6 +36,7 @@ import {
   StandardDeviceCloudConnectionAdapter,
   type SyncResult,
   type TrustedDeviceRecord,
+  WORKSPACE_IMPORT_RPC_REGISTRATIONS,
 } from 'memeloop/device-network';
 
 import { useWorkspaceStore } from '../../store/workspace';
@@ -43,7 +45,10 @@ import { buildMobileCapabilities } from './capabilities';
 import { type DeviceNetworkCloudConfig, normalizeCloudConfig } from './cloudConfig';
 import { createMobileCloudConnectionCoordinator } from './cloudCoordinator';
 import { cloudTrustPeerIdsToRemove, locallyPairedRecord } from './cloudTrust';
+import { MobileConversationSync } from './conversationSync';
+import { MobileLanDiscovery } from './lanDiscovery';
 import { createMobilePairingInvite, parseMobilePairingInvite } from './pairingInvites';
+import { canAdvertiseMobilePairingInvite, selectMobilePairingMultiaddrs } from './pairingNetworkPolicy';
 import { parseStoredIdentity, parseTrustedDeviceStoreEnvelope, type StoredIdentity, type StoredTrustedDeviceStoreEnvelope } from './storage';
 
 const IDENTITY_KEY = 'device_network_identity_v1';
@@ -52,6 +57,20 @@ const pairingAddressKey = (peerId: string) => `device_network_addresses_${peerId
 const RELAY_RENEWAL_WINDOW_MS = 2 * 60_000;
 
 export type DeviceNetworkCloudStatus = DeviceCloudConnectionSnapshot;
+
+/** Retain only transport addresses for the stored paired identity, including legacy unsuffixed records. */
+function storedPairingAddresses(peerId: string, serialized: string | null): string[] {
+  const addresses = serialized === null ? [] : JSON.parse(serialized) as string[];
+  return [
+    ...new Set(
+      addresses.filter(address => /\/wss?(?:\/|$)/u.test(address)).flatMap(address => {
+        const target = /\/p2p\/([^/]+)$/u.exec(address)?.[1];
+        if (target) return target === peerId ? [address] : [];
+        return [address + '/p2p/' + peerId];
+      }),
+    ),
+  ];
+}
 
 function stringScope(value: unknown): DeviceConnectionGrantStringScope {
   return typeof value === 'string' && value.length > 0
@@ -179,6 +198,12 @@ function createMobileCloudClient(configuration: DeviceNetworkCloudConfig): Cloud
 }
 
 export class DeviceNetworkService {
+  private readonly conversationSync = new MobileConversationSync(this);
+
+  public setConversationSyncActive(active: boolean): void {
+    this.conversationSync.setActive(active);
+  }
+
   private core?: Libp2pDeviceNetworkService;
   private identity?: RawSeedDeviceIdentity;
   private identityPromise?: Promise<void>;
@@ -230,6 +255,12 @@ export class DeviceNetworkService {
     });
   }
 
+  public readonly lanDiscovery = new MobileLanDiscovery(async peer => {
+    return await this.core?.discoverLanPeer(peer.peerId, peer.multiaddrs, peer.displayName);
+  }, peerId => {
+    this.core?.forgetLanPeer(peerId);
+  });
+
   public async start(): Promise<void> {
     if (this.started) return;
     this.startPromise ??= this.startInternal().finally(() => {
@@ -246,30 +277,31 @@ export class DeviceNetworkService {
     const trusted = await this.trustStore.loadTrustedDevices();
     const bootstrapMultiaddrs = (await Promise.all(trusted.map(async device => {
       const stored = await SecureStore.getItemAsync(pairingAddressKey(device.peerId));
-      const addresses = stored === null ? [] : JSON.parse(stored) as string[];
-      // Pairing advertises transport addresses without a destination PeerId.
-      // Bootstrap discovery needs the authenticated peer suffix on each address.
-      return addresses.filter(address => /\/wss?(?:\/|$)/u.test(address))
-        .flatMap(address => {
-          const target = /\/p2p\/([^/]+)$/u.exec(address)?.[1];
-          if (target) return target === device.peerId ? [address] : [];
-          return [`${address}/p2p/${device.peerId}`];
-        });
+      return storedPairingAddresses(device.peerId, stored);
     }))).flat();
     this.core = new Libp2pDeviceNetworkService({
       identity,
       capabilities,
       trustStore: this.trustStore,
+      rpcMethods: WORKSPACE_IMPORT_RPC_REGISTRATIONS,
       authorizer: this.authorizer,
       bootstrapMultiaddrs,
-      // js-libp2p mDNS is not available in React Native. Pairing uses a
-      // signed identity exchange over a QR/multiaddr invite instead.
+      // Native NSD/Bonjour resolves LAN WebSocket services; Node mDNS stays disabled.
       enableMdns: false,
       syncStorage: mobileAgentStorage,
     });
     this.standardCloudAdapter = this.createStandardCloudAdapter();
-    await this.core.start();
+    try {
+      await this.core.start();
+    } catch (error) {
+      // Dispose partially opened transports before a user retries initialization.
+      await this.core.stop().catch(() => undefined);
+      this.core = undefined;
+      this.standardCloudAdapter = undefined;
+      throw error;
+    }
     this.started = true;
+    this.lanDiscovery.start();
     // setConfiguration creates a fresh AbortController after a prior stop().
     await this.cloudCoordinator.setConfiguration(this.cloudConfig);
     await this.cloudCoordinator.start().catch((error: unknown) => {
@@ -278,8 +310,10 @@ export class DeviceNetworkService {
   }
 
   public async stop(): Promise<void> {
+    this.conversationSync.setActive(false);
     await this.startPromise?.catch(() => undefined);
     if (!this.started && !this.core) return;
+    this.lanDiscovery.stop();
     await this.cloudCoordinator.stop();
     await this.core?.stop();
     this.core = undefined;
@@ -472,7 +506,29 @@ export class DeviceNetworkService {
   }
 
   public async requestLocalPairing(peerId: string, options?: LocalPairingRequestOptions): Promise<PairingSession> {
-    return this.requireCore().requestLocalPairing(peerId, options);
+    await this.start();
+    return this.requireCore().requestLocalPairing(peerId, {
+      ...options,
+      ...(options?.multiaddrs === undefined ? {} : { multiaddrs: selectMobilePairingMultiaddrs(options.multiaddrs) }),
+    });
+  }
+
+  /** Address entry changes routes for a local pairing; unknown and Cloud-only identities retain explicit confirmation. */
+  public async connectDeviceAddress(peerId: string, options: LocalPairingRequestOptions): Promise<void> {
+    await this.start();
+    const core = this.requireCore();
+    const record = core.getTrustedDevice(peerId);
+    const multiaddrs = selectMobilePairingMultiaddrs(options.multiaddrs ?? []);
+    if (record?.trustMode !== 'local-pairing' || record.revokedAt !== undefined) {
+      await this.requestLocalPairing(peerId, { ...options, multiaddrs });
+      return;
+    }
+    const retainedMultiaddrs = storedPairingAddresses(peerId, await SecureStore.getItemAsync(pairingAddressKey(peerId)));
+    const connected = await core.connectLocalPairedDevice(peerId, { multiaddrs, retainedMultiaddrs, signal: options.signal });
+    options.signal?.throwIfAborted();
+    const current = core.getTrustedDevice(peerId);
+    if (current?.trustMode !== 'local-pairing' || current.revokedAt !== undefined) throw new Error('device_not_locally_paired');
+    await SecureStore.setItemAsync(pairingAddressKey(peerId), JSON.stringify(connected.multiaddrs));
   }
 
   public async requestPairingInvite(serializedInvite: string): Promise<PairingSession> {
@@ -483,7 +539,7 @@ export class DeviceNetworkService {
   }
 
   public canCreatePairingInvite(): boolean {
-    return (this.core?.getMultiaddrs().length ?? 0) > 0;
+    return canAdvertiseMobilePairingInvite(this.core?.getMultiaddrs() ?? []);
   }
 
   public async createPairingInvite(): Promise<string> {
@@ -538,6 +594,7 @@ export class DeviceNetworkService {
     options: DeviceStreamOptions = {},
   ): Promise<T> {
     const core = this.requireCore();
+    assertDeviceRpcRequest(method, parameters, WORKSPACE_IMPORT_RPC_REGISTRATIONS);
     const parametersRecord = parameters !== null && typeof parameters === 'object' && !Array.isArray(parameters)
       ? parameters as Record<string, unknown>
       : undefined;
@@ -711,17 +768,27 @@ export class DeviceNetworkService {
       rpcMethodScope: DeviceConnectionGrantStringScope;
     },
   ): Promise<DeviceConnectionGrant | undefined> {
-    if (!this.cloudClient || !this.identity) return undefined;
+    const trustedDevice = this.core?.getTrustedDevice(peerId);
+    // Local pairing is an independent authorization boundary. Cloud configuration
+    // must not make a locally trusted LAN peer depend on the Cloud being online.
+    if (trustedDevice?.trustMode !== 'cloud-account') return undefined;
+    if (!this.cloudClient || !this.identity) {
+      throw new Error(`device_cloud_grant_unavailable:${peerId}`);
+    }
     const cacheKey = JSON.stringify([peerId, scopes.protocols, scopes.rpcMethodScope, scopes.conversationScope, scopes.definitionScope]);
     const cached = this.cloudGrantCache.get(cacheKey);
     if (cached && cached.expiresAt > Date.now() + 30_000) return cached;
-    const grant = await this.cloudClient.createConnectionGrant({
-      subjectPeerId: this.identity.peerId,
-      allowedPeerIds: [peerId],
-      ...scopes,
-    });
-    this.cloudGrantCache.set(cacheKey, grant);
-    return grant;
+    try {
+      const grant = await this.cloudClient.createConnectionGrant({
+        subjectPeerId: this.identity.peerId,
+        allowedPeerIds: [peerId],
+        ...scopes,
+      });
+      this.cloudGrantCache.set(cacheKey, grant);
+      return grant;
+    } catch (error) {
+      throw new Error(`device_cloud_grant_unavailable:${peerId}`, { cause: error });
+    }
   }
 
   private async ensureIdentity(): Promise<void> {

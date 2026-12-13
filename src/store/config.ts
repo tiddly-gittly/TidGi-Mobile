@@ -5,6 +5,8 @@ import { immer } from 'zustand/middleware/immer';
 import { expoFileSystemStorage } from '../utils/expoFileSystemStorage';
 
 export interface ConfigState {
+  /** Local-device chat entry. Undefined creates a new conversation on entry. */
+  defaultConversationId?: string;
   analyticsOptOut: boolean;
   androidHardwareAcceleration?: boolean;
   /** the initial value should be undefined, so an initial true value won't immediately trigger autoOpen */
@@ -27,6 +29,7 @@ export interface ConfigState {
   userName: string;
 }
 const defaultConfig: ConfigState = {
+  defaultConversationId: undefined,
   analyticsOptOut: false,
   androidHardwareAcceleration: true,
   autoOpenDefaultWiki: undefined,

@@ -21,7 +21,85 @@ function source(bytes: Uint8Array) {
 }
 
 describe('MobileRemoteExecutionAdapter attachment routing', () => {
-  it.each(['execute', 'retry', 'delete', 'cancel', 'branch'] as const)('retains the selected target generation while %s loads canonical metadata', async action => {
+  it('continues the canonical tail on the selected remote host independently of an older visible page', async () => {
+    const methods: string[] = [];
+    const client = createAgentDeviceRpcClient({
+      peerId: 'mac-peer',
+      createRequestId: durableIds(),
+      sendRpc: (_peer, method, request) => {
+        methods.push(method);
+        if (method === AGENT_DEVICE_RPC_METHODS.continueConversation) {
+          expect(request).toEqual({ conversationId: 'custom-main', requestId: 'continue-request' });
+          return Promise.resolve({ ok: true, state: 'accepted', runId: 'continued-run', conversationId: 'custom-main', requestId: 'continue-request', turnId: 'existing-turn' });
+        }
+        if (method === AGENT_DEVICE_RPC_METHODS.getRunStatus) {
+          return Promise.resolve({
+            status: {
+              state: 'completed',
+              runId: 'continued-run',
+              conversationId: 'custom-main',
+              requestId: 'continue-request',
+              turnId: 'existing-turn',
+              definitionId: 'personal-mjs',
+              requestPeerId: 'phone-peer',
+              payloadDigest: 'digest',
+              acceptedAt: 1,
+              updatedAt: 2,
+            },
+          });
+        }
+        throw new Error('unexpected method ' + method);
+      },
+    });
+    const syncConversation = jest.fn(() => Promise.resolve());
+    const local = jest.fn();
+    const getMessagePage = jest.fn(() => Promise.resolve({ reset: false, items: [{ turnId: 'existing-turn', role: 'tool' }] }));
+    const adapter = new MobileRemoteExecutionAdapter({
+      createId: durableIds(),
+      localPeerId: 'phone-peer',
+      createRemoteClient: () => client,
+      getActiveLocalLoopService: () => undefined,
+      getLocalLoopService: local,
+      syncConversation,
+      storage: { getConversationMeta: () => Promise.resolve({ definitionId: 'personal-mjs' }), getMessagePage } as unknown as MobileAgentStorage,
+    });
+    adapter.switchTarget('custom-main', { kind: 'remote', peerId: 'mac-peer' });
+    try {
+      await adapter.continueConversation('custom-main', 'continue-request');
+      expect(methods).toEqual([AGENT_DEVICE_RPC_METHODS.continueConversation, AGENT_DEVICE_RPC_METHODS.getRunStatus]);
+      expect(getMessagePage).toHaveBeenCalledWith('custom-main', { limit: 1, direction: 'backward', maxBytes: 256 * 1024 });
+      expect(adapter.getSnapshot('custom-main').provenance?.turnId).toBe('existing-turn');
+      expect(syncConversation).toHaveBeenCalledWith('mac-peer', 'custom-main', expect.any(AbortSignal));
+      expect(local).not.toHaveBeenCalled();
+    } finally {
+      await adapter.dispose();
+    }
+  });
+  it('uses the canonical tail on the local target without creating a new user turn', async () => {
+    const continueConversation = jest.fn(() => Promise.resolve({ runId: 'local-continued' }));
+    const getMessagePage = jest.fn(() => Promise.resolve({ reset: false, items: [{ turnId: 'actual-tail', role: 'assistant' }] }));
+    const createRemoteClient = jest.fn();
+    const adapter = new MobileRemoteExecutionAdapter({
+      createId: durableIds(),
+      localPeerId: 'phone-peer',
+      createRemoteClient,
+      getActiveLocalLoopService: () => undefined,
+      getLocalLoopService: () => Promise.resolve({ continueConversation } as unknown as MobileAgentLoopService),
+      syncConversation: jest.fn(() => Promise.resolve()),
+      storage: { getConversationMeta: () => Promise.resolve({ definitionId: 'personal-mjs' }), getMessagePage } as unknown as MobileAgentStorage,
+    });
+    adapter.switchTarget('local-history', { kind: 'local' });
+    try {
+      await adapter.continueConversation('local-history', 'continue-local');
+      expect(getMessagePage).toHaveBeenCalledWith('local-history', { limit: 1, direction: 'backward', maxBytes: 256 * 1024 });
+      expect(adapter.getSnapshot('local-history').provenance?.turnId).toBe('actual-tail');
+      expect(continueConversation).toHaveBeenCalledWith('local-history', 'continue-local', expect.any(AbortSignal));
+      expect(createRemoteClient).not.toHaveBeenCalled();
+    } finally {
+      await adapter.dispose();
+    }
+  });
+  it.each(['execute', 'continue', 'retry', 'delete', 'cancel', 'branch'] as const)('retains the selected target generation while %s loads canonical metadata', async action => {
     let release!: (metadata: { definitionId: string }) => void;
     const getConversationMeta = jest.fn(() =>
       new Promise<{ definitionId: string }>(resolve => {
@@ -42,6 +120,7 @@ describe('MobileRemoteExecutionAdapter attachment routing', () => {
     adapter.switchTarget('custom-main', { kind: 'remote', peerId: 'host-a' });
     const operations = {
       execute: () => adapter.execute('custom-main', 'Run this'),
+      continue: () => adapter.continueConversation('custom-main', 'continue-request'),
       retry: () => adapter.retry({ conversationId: 'custom-main', turnId: 'old', newTurnId: 'new', requestId: 'retry' }),
       delete: () => adapter.delete({ conversationId: 'custom-main', turnId: 'old', requestId: 'delete' }),
       cancel: () => adapter.cancel('custom-main'),

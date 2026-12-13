@@ -35,6 +35,7 @@ export function mobileConversationDirectoryErrorMessageKey(error: Error | null):
 }
 
 export interface MobileConversationDirectoryClient {
+  observeConversationDirectory?(listener: () => void): () => void;
   listConversationsPage(
     options: GetConversationListPageOptions,
     callOptions?: { signal?: AbortSignal },
@@ -117,6 +118,7 @@ function safeError(value: unknown): Error {
 export class MobileConversationDirectoryController {
   private active?: { controller: AbortController; token: symbol };
   private disposed = false;
+  private unsubscribeDirectory?: () => void;
   private listeners = new Set<() => void>();
   private snapshot: MobileConversationDirectorySnapshot = EMPTY_SNAPSHOT;
 
@@ -132,6 +134,10 @@ export class MobileConversationDirectoryController {
   };
 
   public async start(): Promise<void> {
+    if (this.disposed) return;
+    this.unsubscribeDirectory ??= this.client.observeConversationDirectory?.(() => {
+      void this.refresh();
+    });
     await this.replaceWithLatest();
   }
 
@@ -150,6 +156,8 @@ export class MobileConversationDirectoryController {
   public dispose(): void {
     if (this.disposed) return;
     this.disposed = true;
+    this.unsubscribeDirectory?.();
+    this.unsubscribeDirectory = undefined;
     this.active?.controller.abort(new Error('mobile_conversation_directory_disposed'));
     this.active = undefined;
     this.listeners.clear();

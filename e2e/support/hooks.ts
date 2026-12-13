@@ -401,13 +401,10 @@ BeforeAll({ timeout: 6 * 60 * 1000 }, async () => {
     await startServer();
   }
 
-  // Mock server binds to 0.0.0.0 and normally uses LAN IP. Keep adb reverse as
-  // a compatibility path when TIDGI_DESKTOP_URL is overridden to localhost.
-  try {
-    const desktopPort = new URL(DEFAULT_DESKTOP_URL).port || '5212';
-    execSync(`adb reverse tcp:${desktopPort} tcp:${desktopPort}`, { stdio: 'ignore' });
-  } catch {
-    // Non-fatal — detox.init() will surface the real error if device is unreachable.
+  const desktop = new URL(DEFAULT_DESKTOP_URL);
+  if (['localhost', '127.0.0.1', '[::1]'].includes(desktop.hostname)) {
+    const socket = `tcp:${desktop.port || (desktop.protocol === 'https:' ? 443 : 80)}`;
+    execFileSync('adb', ['reverse', socket, socket], { stdio: 'ignore' });
   }
 
   // Pre-grant camera permission so the Importer screen renders immediately

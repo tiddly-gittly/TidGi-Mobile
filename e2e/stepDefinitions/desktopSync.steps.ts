@@ -53,11 +53,11 @@ async function navigateToImporterScreen(): Promise<void> {
   await device.disableSynchronization().catch((error) => {
     console.error('[E2E] disableSynchronization cleanup failed', error);
   });
-  // MainMenu's bottom button opens CreateWorkspace with ScanQRCode as the first tab,
+  // MainMenu's bottom button opens CreateWorkspace with the desktop importer as the first tab,
   // which renders the Importer. This is the natural user flow for adding/importing a wiki.
   await element(by.id('create-workspace-button')).tap();
   await delay(2_000);
-  await waitForElement(by.id('create-workspace-tab-scan-qr'), UI_TIMEOUT, 'create-workspace-tab-scan-qr');
+  await waitForElement(by.id('create-workspace-tab-desktop'), UI_TIMEOUT, 'create-workspace-tab-desktop');
   await waitForElement(by.id('importer-screen'), 10_000, 'importer-screen');
 }
 

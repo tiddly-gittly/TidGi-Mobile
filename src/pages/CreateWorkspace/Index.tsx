@@ -6,10 +6,10 @@ import { useTranslation } from 'react-i18next';
 import { RootStackParameterList } from '../../App';
 import { CreateFromTemplateTab } from './tabs/CreateFromTemplateTab';
 import { CreateWebpageShortcutTab } from './tabs/CreateWebpageShortcutTab';
-import { ScanQRCodeTab } from './tabs/ScanQRCodeTab';
+import { ImportFromDesktopTab } from './tabs/ImportFromDesktopTab';
 
 type CreateWorkspaceTabParameterList = {
-  ScanQRCode: undefined;
+  ImportFromDesktop: undefined;
   CreateFromTemplate: undefined;
   CreateWebpageShortcut: undefined;
 };
@@ -24,13 +24,13 @@ export const CreateWorkspace: FC<StackScreenProps<RootStackParameterList, 'Creat
   return (
     <Tab.Navigator>
       <Tab.Screen
-        name='ScanQRCode'
-        component={ScanQRCodeTab}
+        name='ImportFromDesktop'
+        component={ImportFromDesktopTab}
         options={{
-          title: t('AddWorkspace.ScanFromWiki'),
-          tabBarAccessibilityLabel: 'create-workspace-tab-scan-qr',
-          tabBarIcon: ({ color }: { color: string }) => <Ionicons name='qr-code' color={color} size={26} />,
-          tabBarTestID: 'create-workspace-tab-scan-qr',
+          title: t('WorkspaceDirectory.ImportFromComputer'),
+          tabBarAccessibilityLabel: t('WorkspaceDirectory.ImportFromComputer'),
+          tabBarIcon: ({ color }: { color: string }) => <Ionicons name='desktop-outline' color={color} size={26} />,
+          tabBarTestID: 'create-workspace-tab-desktop',
         }}
       />
       <Tab.Screen

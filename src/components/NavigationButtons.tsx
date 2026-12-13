@@ -26,7 +26,7 @@ export function ImporterButton() {
       }}
       labelStyle={{ padding: ButtonLabelPadding }}
     >
-      <Text>{t('Menu.ScanQRToSync')}</Text>
+      <Text>{t('WorkspaceDirectory.ImportFromComputer')}</Text>
     </MainFeatureButton>
   );
 }
@@ -61,7 +61,7 @@ export function AgentChatButton() {
       contentStyle={{ minHeight: ButtonMinHeight }}
       mode='outlined'
       onPress={() => {
-        navigation.navigate('AgentChat');
+        navigation.navigate('AgentChat', { conversationId: undefined, entryKey: String(Date.now()) });
       }}
       labelStyle={{ padding: ButtonLabelPadding }}
     >

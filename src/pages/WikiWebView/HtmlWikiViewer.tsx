@@ -1,7 +1,9 @@
-import React, { useCallback, useMemo, useRef } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef } from 'react';
 import { useTheme } from 'react-native-paper';
 import { WebView, WebViewMessageEvent } from 'react-native-webview';
 import { FAKE_USER_AGENT } from '../../constants/webview';
+import { openConversationEntryUrl } from '../../services/ConversationEntryService/navigation';
+import { wikiConversationBindingChanges } from '../../services/ConversationEntryService/wikiBindingEvents';
 import { saveLocalHtmlWorkspace } from '../../services/HtmlWorkspaceService';
 import { IHtmlWorkspace } from '../../store/workspace';
 
@@ -79,6 +81,19 @@ function installTidGiMobileHtmlSaver(): void {
 export function HtmlWikiViewer({ workspace }: IHtmlWikiViewerProps): React.JSX.Element {
   const theme = useTheme();
   const webViewReference = useRef<WebView | null>(null);
+  useEffect(() => {
+    const subscription = wikiConversationBindingChanges.subscribe(change => {
+      if (change.workspaceId !== workspace.id) return;
+      webViewReference.current?.injectJavaScript(`(() => {
+        if (typeof $tw === 'undefined' || !$tw.wiki) return;
+        const title = ${JSON.stringify(change.title)};
+        if ($tw.wiki.getTiddler(title)) $tw.wiki.setText(title, 'memeloop-relatedChats', undefined, ${JSON.stringify(change.relatedChats || undefined)});
+      })(); true;`);
+    });
+    return () => {
+      subscription.unsubscribe();
+    };
+  }, [workspace.id]);
   const injectedJavaScript = useMemo(() => `(${installTidGiMobileHtmlSaver.toString()})(); true;`, []);
   const onMessage = useCallback((event: WebViewMessageEvent) => {
     try {
@@ -97,6 +112,7 @@ export function HtmlWikiViewer({ workspace }: IHtmlWikiViewerProps): React.JSX.E
       style={{ backgroundColor: theme.colors.background }}
       source={{ uri: workspace.htmlFileLocation }}
       originWhitelist={['*']}
+      onShouldStartLoadWithRequest={request => !openConversationEntryUrl(request.url)}
       allowFileAccess
       allowFileAccessFromFileURLs
       allowUniversalAccessFromFileURLs

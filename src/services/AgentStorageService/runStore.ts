@@ -342,6 +342,14 @@ export class MobileRunStore {
     });
   }
 
+  public async hasActiveConversationRun(conversationId: string): Promise<boolean> {
+    return Boolean(
+      await (await this.context.database()).getFirstAsync("SELECT 1 FROM agent_runs WHERE conversationId = ? AND state IN ('accepted', 'queued', 'running') LIMIT 1", [
+        conversationId,
+      ]),
+    );
+  }
+
   public async listActive(): Promise<AgentRunRecord[]> {
     const rows = await (await this.context.database()).getAllAsync<RunRow>(
       `SELECT recordJson FROM agent_runs WHERE state IN ('accepted', 'queued', 'running')

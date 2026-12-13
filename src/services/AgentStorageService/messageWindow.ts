@@ -6,6 +6,7 @@ import {
   type ConversationReadCallOptions,
   type GetConversationMessageWindowAroundOptions,
 } from 'memeloop';
+import { lightweightToolListProjectionSql } from 'memeloop/mobile';
 import {
   type ConversationMessageCursor,
   type ConversationMessageListProjection,
@@ -196,7 +197,7 @@ export class MobileMessageWindow {
       const beforeAnchor = cursorPredicate('<', anchor);
       const readBefore = async (limit: number): Promise<ConversationMessageListProjection[]> => {
         const rows = await database.getAllAsync<MessageRow>(
-          `SELECT displayJson AS messageJson FROM messages
+          `SELECT ${lightweightToolListProjectionSql('displayJson')} AS messageJson FROM messages
            WHERE conversationId = ? AND visible = 1 AND ${beforeAnchor.sql}
            ORDER BY ${CURSOR_ORDER_DESC} LIMIT ?`,
           [conversationId, ...beforeAnchor.parameters, limit],
@@ -205,7 +206,7 @@ export class MobileMessageWindow {
       };
       let beforeItems = await readBefore(Math.floor(options.maxMessages / 2));
       const afterRows = await database.getAllAsync<MessageRow>(
-        `SELECT displayJson AS messageJson FROM messages
+        `SELECT ${lightweightToolListProjectionSql('displayJson')} AS messageJson FROM messages
          WHERE conversationId = ? AND visible = 1 AND NOT (${beforeAnchor.sql})
          ORDER BY ${CURSOR_ORDER} LIMIT ?`,
         [conversationId, ...beforeAnchor.parameters, options.maxMessages - beforeItems.length],

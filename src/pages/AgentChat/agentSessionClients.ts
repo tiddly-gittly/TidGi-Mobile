@@ -31,6 +31,7 @@ const MOBILE_RESIDENT_MESSAGE_PROJECTION_LIMIT = 124 * 1024;
 export interface MobileAgentSessionExecutor {
   resolveDefinition?(definitionId: string, signal?: AbortSignal): Promise<Pick<AgentDefinition, 'id' | 'name'> | null>;
   cancel(conversationId: string, signal?: AbortSignal): Promise<void>;
+  continueConversation?(conversationId: string, requestId: string, signal?: AbortSignal): Promise<void>;
   delete(request: AgentConversationDeleteTurnRequest, signal?: AbortSignal): Promise<AgentConversationDeleteTurnResponse>;
   retry(request: AgentConversationRetryTurnRequest, signal?: AbortSignal): Promise<AgentConversationRetryTurnResponse>;
   send(
@@ -149,6 +150,21 @@ export function createMobileAgentSessionClients(
       return page;
     },
 
+    ...(executor.continueConversation
+      ? {
+        continueConversation: async (conversationId: string, requestId: string, callOptions?: { signal?: AbortSignal }) => {
+          throwIfAborted(callOptions?.signal);
+          emitStatus(conversationId, { state: 'working' });
+          try {
+            await executor.continueConversation!(conversationId, requestId, callOptions?.signal);
+            emitStatus(conversationId, { state: 'completed' });
+          } catch (error) {
+            emitStatus(conversationId, { state: 'failed' });
+            throw error;
+          }
+        },
+      }
+      : {}),
     async sendMessage(conversationId, content, attachment, wikiTiddlers, callOptions) {
       throwIfAborted(callOptions?.signal);
       emitStatus(conversationId, { state: 'working' });

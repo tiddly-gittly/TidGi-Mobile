@@ -96,9 +96,10 @@ export function ImporterServerConfigs(props: IImporterServerConfigsProps): JSX.E
 
   return (
     <>
+      <Text variant='titleMedium'>{t('WorkspaceDirectory.ScanAlternative')}</Text>
       <QRCodeScanner
         size='large'
-        elevated={importStatus === 'idle'}
+        elevated={false}
         disabled={importStatus !== 'idle'}
         qrScannerOpen={qrScannerOpen}
         handleBarcodeScanned={handleBarcodeScanned}
@@ -108,7 +109,7 @@ export function ImporterServerConfigs(props: IImporterServerConfigsProps): JSX.E
       {qrData && importStatus === 'idle' && (
         <>
           <QRScannedTitle variant='titleMedium'>
-            {t('Import.QRCodeScanned')}
+            {t('WorkspaceDirectory.ConnectionReady')}
           </QRScannedTitle>
           <QRDetailText variant='bodySmall'>
             {t('Import.Server')}: {qrData.baseUrl}

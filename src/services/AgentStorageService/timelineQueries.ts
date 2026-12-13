@@ -1,5 +1,6 @@
 import { Buffer } from 'buffer';
 import { assertConversationTimelinePage } from 'memeloop';
+import { conversationTurnConclusionSql, type TurnConclusionSqlRow } from 'memeloop/mobile';
 import {
   boundConversationTimelineMessageEntry,
   type ConversationTimelineCompactionEntry,
@@ -116,6 +117,18 @@ export class MobileTimelineQueries {
       if (rows[0]) {
         turnIndex = await this.timelineTurnRank(database, conversationId, rows[0]);
       }
+      const turnIds = [...new Set(rows.filter(row => row.kind === 'message').map(row => row.turnId))];
+      const conclusions = new Map(
+        (await database.getAllAsync<TurnConclusionSqlRow>(
+          conversationTurnConclusionSql({
+            table: 'messages',
+            parts: "json_extract(message.messageJson, '$.parts')",
+            toolCalls: "json_extract(message.messageJson, '$.toolCalls')",
+            visible: 'message.visible = 1',
+          }),
+          [conversationId, JSON.stringify(turnIds)],
+        )).map(row => [row.turnId, row.turnConclusionPreview]),
+      );
       const pageTurnIndices = new Map<string, number>();
       let scannedTurnIndex = turnIndex;
       for (const row of rows) {
@@ -153,6 +166,7 @@ export class MobileTimelineQueries {
             actorId,
             actorLabel,
             preview: timelinePreview(row.preview ?? '', previewLength),
+            turnConclusionPreview: timelinePreview(conclusions.get(row.turnId) ?? '', previewLength),
           };
           items.push(boundConversationTimelineMessageEntry(entry));
           if (role === 'user' && row.entryId === row.turnId) turnIndex += 1;

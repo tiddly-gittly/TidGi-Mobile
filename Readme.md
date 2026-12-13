@@ -34,6 +34,17 @@ More Screenshots on [metadata/en-US/images/phoneScreenshots/](./metadata/en-US/i
 
 ## Usage
 
+### Sync agent conversations with your desktop
+
+1. Open both apps on a network where the phone can reach the desktop, such as your home Wi-Fi.
+2. On the desktop, open **Settings → Device Network → Show pairing QR code**. On the phone, open **Settings → Device Network** and scan it. You can also copy the invitation from the desktop and paste it on the phone.
+3. Compare the confirmation code shown on both devices and accept on each one. Pair only with a device that should have access to your conversations.
+4. Keep the phone app in the foreground and open the agent conversation list. Paired devices exchange conversation history, including chats created after pairing. To request a sync immediately, tap **Sync** beside the trusted device.
+
+Pairing uses each installation's device identity. Local pairing works without an account, cloud directory, or fixed IP. The QR code for importing a wiki is separate; it connects a knowledge base rather than the agent conversation list.
+
+### Sync a wiki
+
 Install [tw-mobile-sync](https://github.com/tiddly-gittly/tw-mobile-sync) plugin.
 
 tw-mobile-sync >= **0.6.0** works with TidGi-Mobile >= **v0.3**

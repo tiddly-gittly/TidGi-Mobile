@@ -1,6 +1,7 @@
 let runtimeContext: {
   onTransientMessage?: (message: ChatMessage) => void;
   agentToolLoop?: unknown;
+  imageTools?: { canGenerateImage: () => boolean; updateAvatar: unknown };
   modelProviderRegistry?: {
     getConfig: (providerId: string) => unknown;
     resolve: (providerId: string, modelId: string) => unknown;
@@ -61,6 +62,15 @@ jest.mock('react-native', () => ({
   AppState: { currentState: 'active', addEventListener: () => ({ remove: jest.fn() }) },
 }));
 jest.mock('memeloop/mobile', () => ({
+  createAttachmentImageToolHost: () => ({ canGenerateImage: () => false, updateAvatar: jest.fn() }),
+  createConversationInboxCoordinator: () => ({
+    deliverMention: jest.fn().mockResolvedValue(undefined),
+    send: jest.fn(),
+    readMessages: jest.fn(),
+    freeze: jest.fn(),
+    restore: jest.fn().mockResolvedValue(undefined),
+    dispose: jest.fn(),
+  }),
   resolveAgentLoopCapabilities: (...arguments_: unknown[]) => mockResolveCapabilities(...arguments_),
   GoalCoordinator: class {
     constructor(options: typeof goalOptions) {
@@ -120,6 +130,7 @@ function message(messageId: string, role: ChatMessage['role'], lamportClock: num
 
 function createStorage(): MobileAgentStorage {
   return {
+    inbox: { listPending: jest.fn().mockResolvedValue([]) },
     getPendingConversationBranchReplacement: jest.fn().mockResolvedValue(null),
     getConversationMeta: jest.fn().mockResolvedValue({
       conversationId: 'conversation',
@@ -156,8 +167,9 @@ describe('MobileAgentLoopService', () => {
     expect(() => new MobileAgentLoopService({} as ILLMProvider, '', createStorage()))
       .toThrow('mobile_agent_local_peer_id_required');
     new MobileAgentLoopService({} as ILLMProvider, 'phone-peer-id', createStorage());
+    expect(runtimeContext?.imageTools?.canGenerateImage()).toBe(false);
+    expect(runtimeContext?.imageTools?.updateAvatar).toBeDefined();
     expect(runtimeContext?.agentToolLoop).toMatchObject({
-      maxIterations: 8,
       autoCompact: { recentTurnsToKeep: 32, maxTokens: 128_000 },
     });
   });

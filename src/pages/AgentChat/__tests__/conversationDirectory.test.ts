@@ -173,3 +173,22 @@ describe('Mobile conversation directory error presentation', () => {
     expect(mobileConversationDirectoryErrorMessageKey(new Error('Bearer super-secret-token'))).toBe('AgentChat.ConversationDirectoryError');
   });
 });
+
+it('refreshes a mounted directory after durable synchronization and releases its observer', async () => {
+  const source = createLargeDirectory(3);
+  let changed: (() => void) | undefined;
+  const unsubscribe = jest.fn();
+  source.client.observeConversationDirectory = listener => {
+    changed = listener;
+    return unsubscribe;
+  };
+  const controller = new MobileConversationDirectoryController(source.client);
+  await controller.start();
+  expect(source.calls).toHaveLength(1);
+  changed!();
+  for (let index = 0; index < 8; index++) await Promise.resolve();
+  expect(source.calls).toHaveLength(2);
+  expect(controller.getSnapshot().items).toHaveLength(3);
+  controller.dispose();
+  expect(unsubscribe).toHaveBeenCalledTimes(1);
+});

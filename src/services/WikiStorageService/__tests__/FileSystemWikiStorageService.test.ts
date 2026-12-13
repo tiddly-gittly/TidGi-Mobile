@@ -213,7 +213,16 @@ const mockFileSystem = (() => {
 })();
 
 const mockExternalStorage = {
-  batchParseTidFiles: jest.fn((filePaths: string[]) => Promise.resolve(JSON.stringify(filePaths.map((filePath) => ({ title: mockFileSystem.parseTitle(filePath) }))))),
+  batchParseTidFiles: jest.fn((filePaths: string[]) =>
+    Promise.resolve(JSON.stringify(filePaths.flatMap((filePath) => {
+      if (filePath.endsWith('.json')) {
+        const document: unknown = JSON.parse(mockFileSystem.readFileSync(filePath));
+        if (Array.isArray(document)) return document as unknown[];
+        if (document !== null && typeof document === 'object' && 'title' in document) return [document];
+      }
+      return [{ title: mockFileSystem.parseTitle(filePath) }];
+    })))
+  ),
   deleteFile: jest.fn((path: string) => {
     mockFileSystem.deletePathSync(path);
     return Promise.resolve();
@@ -339,8 +348,9 @@ jest.mock('../../AnalyticsService', () => ({
   trackNewUserTiddlerCreated: jest.fn(),
 }));
 
+const mockGitDiffChangedFiles = jest.fn<Promise<Array<{ path: string; type: string }>>, []>(() => Promise.resolve([]));
 jest.mock('../../GitService', () => ({
-  gitDiffChangedFiles: jest.fn(() => Promise.resolve([])),
+  gitDiffChangedFiles: mockGitDiffChangedFiles,
 }));
 
 jest.mock('../../LoggerService', () => ({
@@ -501,7 +511,7 @@ describe('FileSystemWikiStorageService storage safety', () => {
       ))
     );
     mockExternalStorage.readDirRecursive.mockResolvedValueOnce(sortedPaths.map(
-      (p) => p.slice(workspace.wikiFolderLocation.length + 1),
+      (p) => p.slice(`${workspace.wikiFolderLocation}/tiddlers/`.length),
     ));
 
     const service = new FileSystemWikiStorageService(workspace);
@@ -517,9 +527,7 @@ describe('FileSystemWikiStorageService storage safety', () => {
     mockWorkspaces = [workspace];
     const userPath = `${workspace.wikiFolderLocation}/tiddlers/Uri_User.tid`;
     mockFileSystem.writeFileSync(userPath, 'title: Uri User\n\ncontent');
-    mockExternalStorage.batchParseTidFiles.mockImplementationOnce(() =>
-      Promise.resolve(JSON.stringify([{ _filepath: `file://${userPath}`, title: 'Uri User' }])),
-    );
+    mockExternalStorage.batchParseTidFiles.mockImplementationOnce(() => Promise.resolve(JSON.stringify([{ _filepath: `file://${userPath}`, title: 'Uri User' }])));
 
     const service = new FileSystemWikiStorageService(workspace);
     await service.buildFileIndex();
@@ -681,5 +689,238 @@ describe('FileSystemWikiStorageService storage safety', () => {
     expect(mockFileSystem.readFileSync(subPath)).toBe('{"shapes":[{"id":"x"}]}');
     expect(mockFileSystem.readFileSync(subMetaPath)).toContain('type: application/vnd.tldraw+json');
     expect(mockFileSystem.existsSync(`${subWikiWorkspace.wikiFolderLocation}/My Whiteboard.tid`)).toBe(false);
+  });
+  it('indexes four legacy native files expanding to seven tiddlers and saves $:/language without losing siblings', async () => {
+    const workspace = createWorkspace();
+    mockWorkspaces = [workspace];
+    const containerPath = `${workspace.wikiFolderLocation}/tiddlers/settings.json`;
+    const siblings = [
+      { title: 'Sibling A', text: 'alpha', tags: ['keep'], custom: { nested: true } },
+      { title: 'Sibling B', text: 'beta' },
+      { title: 'Sibling C', text: 'gamma' },
+    ];
+    const language = { title: '$:/language', text: '$:/languages/en-GB', custom: 'retain' };
+    mockFileSystem.writeFileSync(containerPath, JSON.stringify([language, ...siblings]));
+    for (const title of ['One', 'Two', 'Three']) {
+      mockFileSystem.writeFileSync(`${workspace.wikiFolderLocation}/tiddlers/${title}.tid`, `title: ${title}\n\n${title}`);
+    }
+    const service = await createIndexedService(workspace);
+    for (const title of ['$:/language', ...siblings.map(item => item.title)]) {
+      expect(service.getTrackedTiddlerFilePath(title)).toBe(containerPath);
+    }
+    await expect(service.loadTiddlerText('Sibling A')).resolves.toBe('alpha');
+    await service.saveTiddler('$:/language', { title: '$:/language', text: '$:/languages/zh-Hans' });
+    expect(JSON.parse(mockFileSystem.readFileSync(containerPath))).toEqual([
+      { ...language, text: '$:/languages/zh-Hans' },
+      ...siblings,
+    ]);
+    expect(mockFileSystem.deletedPaths).toEqual([]);
+  });
+
+  it('serializes JSON member updates and removes only the selected member, preserving unknown records', async () => {
+    const workspace = createWorkspace();
+    mockWorkspaces = [workspace];
+    const path = `${workspace.wikiFolderLocation}/tiddlers/combined.json`;
+    const extra = { arbitrary: 'non-tiddler data' };
+    // Native parsers skip non-tiddler entries; the underlying document must retain them.
+    mockFileSystem.writeFileSync(path, JSON.stringify([{ title: 'A', text: 'old A' }, { title: 'B', text: 'old B' }, extra]));
+    mockExternalStorage.batchParseTidFiles.mockResolvedValueOnce(JSON.stringify([
+      { title: 'A', _filepath: path },
+      { title: 'B', _filepath: path },
+    ]));
+    const service = await createIndexedService(workspace);
+    await Promise.all([
+      service.saveTiddler('A', { title: 'A', text: 'new A' }),
+      service.saveTiddler('B', { title: 'B', text: 'new B' }),
+    ]);
+    expect(JSON.parse(mockFileSystem.readFileSync(path))).toEqual([
+      { title: 'A', text: 'new A' },
+      { title: 'B', text: 'new B' },
+      extra,
+    ]);
+    await service.deleteTiddler('A');
+    expect(JSON.parse(mockFileSystem.readFileSync(path))).toEqual([{ title: 'B', text: 'new B' }, extra]);
+    expect(service.getTrackedTiddlerFilePath('A')).toBeUndefined();
+    expect(service.getTrackedTiddlerFilePath('B')).toBe(path);
+    await expect(service.loadTiddlerText('B')).resolves.toBe('new B');
+    await service.deleteTiddler('B');
+    expect(JSON.parse(mockFileSystem.readFileSync(path))).toEqual([extra]);
+  });
+
+  it('retains single-object JSON shape and fields while updating its text', async () => {
+    const workspace = createWorkspace();
+    mockWorkspaces = [workspace];
+    const path = `${workspace.wikiFolderLocation}/tiddlers/single.json`;
+    mockFileSystem.writeFileSync(path, JSON.stringify({ title: 'Single', text: 'before', custom: ['one', 'two'] }));
+    const service = await createIndexedService(workspace);
+    await service.saveTiddler('Single', { title: 'Single', text: 'after' });
+    expect(JSON.parse(mockFileSystem.readFileSync(path))).toEqual({ title: 'Single', text: 'after', custom: ['one', 'two'] });
+    await service.saveTiddler('Single', { title: 'Single', caption: 'Only metadata changed' });
+    expect(JSON.parse(mockFileSystem.readFileSync(path))).toEqual({ title: 'Single', text: 'after', custom: ['one', 'two'], caption: 'Only metadata changed' });
+    await service.deleteTiddler('Single');
+    expect(mockFileSystem.existsSync(path)).toBe(false);
+  });
+
+  it('propagates malformed container errors and keeps its index on failed deletion', async () => {
+    const workspace = createWorkspace();
+    mockWorkspaces = [workspace];
+    const path = `${workspace.wikiFolderLocation}/tiddlers/container.json`;
+    mockFileSystem.writeFileSync(path, JSON.stringify([{ title: 'A', text: 'before' }]));
+    const service = await createIndexedService(workspace);
+    mockFileSystem.writeFileSync(path, '{broken');
+    await expect(service.saveTiddler('A', { title: 'A', text: 'after' })).rejects.toThrow();
+    await expect(service.deleteTiddler('A')).rejects.toThrow();
+    await expect(service.loadTiddlerText('A')).rejects.toThrow();
+    expect(service.getTrackedTiddlerFilePath('A')).toBe(path);
+    expect(mockFileSystem.readFileSync(path)).toBe('{broken');
+  });
+
+  it('rejects foreign native provenance and rolls back partial indexing before retrying', async () => {
+    const workspace = createWorkspace();
+    mockWorkspaces = [workspace];
+    const path = `${workspace.wikiFolderLocation}/tiddlers/A.tid`;
+    mockFileSystem.writeFileSync(path, 'title: A\n\nbody');
+    mockExternalStorage.batchParseTidFiles.mockResolvedValueOnce(JSON.stringify([
+      { title: 'A', _filepath: path },
+      { title: 'Other', _filepath: '/unrequested/Other.tid' },
+    ]));
+    const service = new FileSystemWikiStorageService(workspace);
+    await expect(service.buildFileIndex()).rejects.toThrow('unexpected source path');
+    expect(service.getTrackedTiddlerFilePath('A')).toBeUndefined();
+    await service.buildFileIndex();
+    expect(service.getTrackedTiddlerFilePath('A')).toBe(path);
+  });
+
+  it('notifies every indexed member when a JSON container changes in git', async () => {
+    const workspace = createWorkspace();
+    mockWorkspaces = [workspace];
+    const path = `${workspace.wikiFolderLocation}/tiddlers/container.json`;
+    mockFileSystem.writeFileSync(path, JSON.stringify([{ title: 'A' }, { title: 'B' }]));
+    const service = await createIndexedService(workspace);
+    mockGitDiffChangedFiles.mockResolvedValueOnce([{ path: 'tiddlers/container.json', type: 'modify' }]);
+    let subscription: ReturnType<ReturnType<typeof service.getWikiChangeObserver$>['subscribe']> | undefined;
+    const changes = await new Promise(resolve => {
+      subscription = service.getWikiChangeObserver$().subscribe(resolve);
+    });
+    subscription?.unsubscribe();
+    expect(changes).toEqual({ A: { modified: true }, B: { modified: true } });
+  });
+  it('propagates JSON write failures without unregistering or deleting the source', async () => {
+    const workspace = createWorkspace();
+    mockWorkspaces = [workspace];
+    const path = `${workspace.wikiFolderLocation}/tiddlers/container.json`;
+    const original = JSON.stringify([{ title: 'A', text: 'before' }, { title: 'B' }]);
+    mockFileSystem.writeFileSync(path, original);
+    const service = await createIndexedService(workspace);
+    mockExternalStorage.writeFileUtf8.mockRejectedValueOnce(new Error('disk full'));
+    await expect(service.saveTiddler('A', { title: 'A', text: 'after' })).rejects.toThrow('disk full');
+    mockExternalStorage.writeFileUtf8.mockRejectedValueOnce(new Error('disk full'));
+    await expect(service.deleteTiddler('A')).rejects.toThrow('disk full');
+    expect(mockFileSystem.readFileSync(path)).toBe(original);
+    expect(service.getTrackedTiddlerFilePath('A')).toBe(path);
+    expect(mockFileSystem.deletedPaths).toEqual([]);
+  });
+
+  it('moves one member to another workspace while keeping its container siblings', async () => {
+    const workspace = createWorkspace();
+    const subWiki = { ...createWorkspace('/storage/emulated/0/TidGi/sub'), id: 'sub', isSubWiki: true, mainWikiID: workspace.id };
+    mockWorkspaces = [workspace, subWiki];
+    const path = `${workspace.wikiFolderLocation}/tiddlers/container.json`;
+    mockFileSystem.writeFileSync(path, JSON.stringify([{ title: 'A', text: 'old' }, { title: 'B', text: 'keep' }]));
+    const service = await createIndexedService(workspace);
+    await service.saveTiddler('A', { title: 'A', text: 'moved' }, subWiki.id);
+    expect(JSON.parse(mockFileSystem.readFileSync(path))).toEqual([{ title: 'B', text: 'keep' }]);
+    expect(service.getTrackedTiddlerFilePath('A')).toContain(subWiki.wikiFolderLocation);
+    await expect(service.loadTiddlerText('A')).resolves.toBe('moved');
+    await expect(service.loadTiddlerText('B')).resolves.toBe('keep');
+  });
+
+  it('indexes JSON containers without the Android native parser', async () => {
+    const { Platform } = jest.requireMock<{ Platform: { OS: string } }>('react-native');
+    const oldOS = Platform.OS;
+    Platform.OS = 'ios';
+    try {
+      const workspace = createWorkspace();
+      mockWorkspaces = [workspace];
+      const path = `${workspace.wikiFolderLocation}/tiddlers/container.json`;
+      mockFileSystem.writeFileSync(path, JSON.stringify([{ title: 'A', text: 'a' }, { title: 'B', text: 'b' }]));
+      const service = await createIndexedService(workspace);
+      expect(mockExternalStorage.batchParseTidFiles).not.toHaveBeenCalled();
+      await service.saveTiddler('A', { title: 'A', text: 'changed' });
+      await expect(service.loadTiddlerText('A')).resolves.toBe('changed');
+      await expect(service.loadTiddlerText('B')).resolves.toBe('b');
+    } finally {
+      Platform.OS = oldOS;
+    }
+  });
+  it('does not assume positional provenance even when a legacy batch returns an equal record count', async () => {
+    const workspace = createWorkspace();
+    mockWorkspaces = [workspace];
+    const firstPath = `${workspace.wikiFolderLocation}/tiddlers/A.tid`;
+    const secondPath = `${workspace.wikiFolderLocation}/tiddlers/B.tid`;
+    mockFileSystem.writeFileSync(firstPath, 'title: A\n\nfirst');
+    mockFileSystem.writeFileSync(secondPath, 'title: B\n\nsecond');
+    mockExternalStorage.batchParseTidFiles.mockResolvedValueOnce(JSON.stringify([{ title: 'B' }, { title: 'A' }]));
+    const service = await createIndexedService(workspace);
+    expect(service.getTrackedTiddlerFilePath('A')).toBe(firstPath);
+    expect(service.getTrackedTiddlerFilePath('B')).toBe(secondPath);
+  });
+
+  it('treats JSON with a meta companion as a body file, even if its data contains a title', async () => {
+    const workspace = createWorkspace();
+    mockWorkspaces = [workspace];
+    const path = `${workspace.wikiFolderLocation}/tiddlers/data.json`;
+    mockFileSystem.writeFileSync(path, JSON.stringify({ title: 'Data field', custom: 123 }));
+    mockFileSystem.writeFileSync(`${path}.meta`, 'title: JSON Body\ntype: application/json');
+    const service = await createIndexedService(workspace);
+    await expect(service.loadTiddlerText('JSON Body')).resolves.toBe(JSON.stringify({ title: 'Data field', custom: 123 }));
+    await service.saveTiddler('JSON Body', { title: 'JSON Body', type: 'application/json', text: '{"changed":true}' });
+    expect(mockFileSystem.readFileSync(path)).toBe('{"changed":true}');
+  });
+  it('maintains related-chat Wiki lists while preserving tid headers and body', async () => {
+    const workspace = createWorkspace();
+    mockWorkspaces = [workspace];
+    const path = `${workspace.wikiFolderLocation}/tiddlers/Note.tid`;
+    const body = 'body\nmemeloop-relatedChats: this is body text';
+    mockFileSystem.writeFileSync(path, `title: Note\ntags: [[Keep tag]]\ncustom: keep\nmemeloop-relatedChats: [[Old chat]] second\n\n${body}`);
+    const service = await createIndexedService(workspace);
+    await service.updateRelatedChats('Note', 'third', 'add');
+    await service.updateRelatedChats('Note', 'New chat', 'first');
+    expect(mockFileSystem.readFileSync(path)).toBe(`title: Note\ntags: [[Keep tag]]\ncustom: keep\nmemeloop-relatedChats: [[New chat]] [[Old chat]] second third\n\n${body}`);
+    expect(service.getConversationBindings('New chat')).toEqual([{ title: 'Note', isDefault: true }]);
+    expect(service.getConversationBindings('Old chat')).toEqual([{ title: 'Note', isDefault: false }]);
+    for (const id of ['New chat', 'Old chat', 'second', 'third']) await service.updateRelatedChats('Note', id, 'remove');
+    expect(mockFileSystem.readFileSync(path)).toBe(`title: Note\ntags: [[Keep tag]]\ncustom: keep\n\n${body}`);
+    expect(service.getConversationBindings('New chat')).toEqual([]);
+  });
+
+  it('updates JSON related-chat fields without affecting container siblings or existing fields', async () => {
+    const workspace = createWorkspace();
+    mockWorkspaces = [workspace];
+    const path = `${workspace.wikiFolderLocation}/tiddlers/notes.json`;
+    const records = [{ title: 'Note', text: 'keep', custom: true }, { title: 'Sibling', text: 'other' }];
+    mockFileSystem.writeFileSync(path, JSON.stringify(records));
+    const service = await createIndexedService(workspace);
+    await Promise.all([service.updateRelatedChats('Note', 'one', 'add'), service.updateRelatedChats('Note', 'two', 'add')]);
+    expect(JSON.parse(mockFileSystem.readFileSync(path))).toEqual([{ ...records[0], 'memeloop-relatedChats': 'one two' }, records[1]]);
+    await service.updateRelatedChats('Note', 'two', 'remove');
+    await service.updateRelatedChats('Note', 'one', 'remove');
+    expect(JSON.parse(mockFileSystem.readFileSync(path))).toEqual(records);
+  });
+
+  it('writes a binary note binding only to its meta companion and reports failed writes', async () => {
+    const workspace = createWorkspace();
+    mockWorkspaces = [workspace];
+    const path = `${workspace.wikiFolderLocation}/tiddlers/image.png`;
+    mockFileSystem.writeFileSync(path, 'aGVsbG8=', 'base64');
+    mockFileSystem.writeFileSync(`${path}.meta`, 'title: Image\ntype: image/png\ncustom: keep');
+    const service = await createIndexedService(workspace);
+    mockExternalStorage.writeFileUtf8.mockRejectedValueOnce(new Error('disk full'));
+    await expect(service.updateRelatedChats('Image', 'chat', 'add')).rejects.toThrow('disk full');
+    expect(service.getConversationBindings('chat')).toEqual([]);
+    await service.updateRelatedChats('Image', 'chat', 'add');
+    expect(mockFileSystem.readFileSync(path)).toBe('aGVsbG8=');
+    expect(mockFileSystem.readFileSync(`${path}.meta`)).toContain('memeloop-relatedChats: chat');
+    expect(service.searchTiddlerTitles('ima')).toEqual(['Image']);
   });
 });

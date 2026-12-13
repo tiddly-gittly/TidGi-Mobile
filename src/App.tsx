@@ -2,6 +2,7 @@ import { NavigationContainer } from '@react-navigation/native';
 import { createStackNavigator, type StackNavigationProp } from '@react-navigation/stack';
 import { Buffer } from 'buffer';
 import i18n from 'i18next';
+import { conversationIdFromUrl } from './services/ConversationEntryService/entrySelection';
 import './i18n/index';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { HeaderBackButton } from '@react-navigation/elements';
@@ -17,6 +18,8 @@ import { darkTheme, lightTheme } from './constants/theme';
 import { AgentChat } from './pages/AgentChat';
 import { AgentSchedule } from './pages/AgentSchedule';
 import { Config } from './pages/Config';
+import { ConfigDetail } from './pages/Config/ConfigDetail';
+import { configDetailPages, type ConfigDetailParameters } from './pages/Config/detailPages';
 import { CreateWorkspace } from './pages/CreateWorkspace/Index';
 import { PreviewWebView, type PreviewWebViewProps } from './pages/CreateWorkspace/PreviewWebView';
 import { Importer, type ImporterProps } from './pages/Importer/Index';
@@ -55,9 +58,10 @@ import { useConfigStore } from './store/config';
 import { navigationReference } from './utils/RootNavigation';
 
 export type RootStackParameterList = {
-  AgentChat: undefined;
+  AgentChat: { conversationId?: string; entryKey?: string } | undefined;
   AgentSchedule: { conversationId: string };
-  Config: { focusField?: 'access-token' | 'api-key' | 'api-mode' | 'base-url' | 'cloud-url' | 'model'; focusItem?: string } | undefined;
+  Config: { focusItem?: string } | undefined;
+  ConfigDetail: ConfigDetailParameters;
   CreateWorkspace: undefined;
   Importer: ImporterProps;
   MainMenu: MainMenuProps | undefined;
@@ -119,7 +123,18 @@ export const App: React.FC = () => {
           <SafeAreaProvider>
             <AppSafeArea edges={['bottom']}>
               <StatusBar translucent={translucentStatusBar} hidden={hideStatusBar} />
-              <NavigationContainer ref={navigationReference} theme={theme.reactNavigation}>
+              <NavigationContainer
+                ref={navigationReference}
+                theme={theme.reactNavigation}
+                linking={{
+                  prefixes: ['tidgi://'],
+                  config: { screens: { AgentChat: 'agent' } },
+                  getStateFromPath: path => {
+                    const conversationId = conversationIdFromUrl(`tidgi://${path.replace(/^\//, '')}`);
+                    return conversationId ? { routes: [{ name: 'AgentChat', params: { conversationId, entryKey: String(Date.now()) } }] } : undefined;
+                  },
+                }}
+              >
                 <Stack.Navigator initialRouteName='MainMenu'>
                   <Stack.Screen name='WikiWebView' component={WikiWebView} options={{ headerShown: false }} />
                   <Stack.Screen
@@ -141,6 +156,11 @@ export const App: React.FC = () => {
                         />
                       ),
                     })}
+                  />
+                  <Stack.Screen
+                    name='ConfigDetail'
+                    component={ConfigDetail}
+                    options={({ route }) => ({ title: t(configDetailPages[route.params.page].titleKey) })}
                   />
                   <Stack.Screen
                     name='MainMenu'

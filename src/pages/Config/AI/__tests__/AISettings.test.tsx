@@ -1,0 +1,194 @@
+const mockNavigate = jest.fn();
+jest.mock('@react-navigation/native', () => ({ useNavigation: () => ({ navigate: mockNavigate }) }));
+import React from 'react';
+import { loadAISettings, loadExternalAPIConfig } from '../../../../services/ExternalAPIService/config';
+import { ConfigFocusContext } from '../../focus';
+import { AIModelSettings } from '../AIModelSettings';
+import { AIProviderSettings } from '../AIProviderSettings';
+jest.mock('../AISettingsSelect', () => {
+  const React = jest.requireActual<typeof import('react')>('react');
+  return { AISettingsSelect: (props: object) => React.createElement('AISettingsSelect', props) };
+});
+jest.mock('react-native', () => ({ View: 'View', StyleSheet: { create: (value: unknown) => value }, Alert: { alert: jest.fn() } }));
+const mockValues = new Map<string, string>();
+jest.mock('../../../../services/ExternalAPIService/settingsStorage', () => ({
+  aiSettingsMetadataStorage: {
+    read: () => Promise.resolve(mockValues.get('metadata') ?? null),
+    write: (value: string) => {
+      mockValues.set('metadata', value);
+    },
+    remove: () => {
+      mockValues.delete('metadata');
+    },
+  },
+}));
+jest.mock('expo-secure-store', () => ({
+  getItemAsync: (key: string) => Promise.resolve(mockValues.get(key) ?? null),
+  setItemAsync: (key: string, value: string) => {
+    mockValues.set(key, value);
+    return Promise.resolve();
+  },
+  deleteItemAsync: (key: string) => Promise.resolve(mockValues.delete(key)),
+}));
+jest.mock('../../../../services/SecureIdService', () => {
+  let count = 0;
+  let credential = 0;
+  return { createSecureDurableId: (namespace: string) => namespace === 'credential' ? `credential:${++credential}` : `${namespace}:${++count}` };
+});
+jest.mock(
+  '../../../../services/ModelCatalogService',
+  () => ({ loadCachedModelCatalog: () => Promise.resolve({ providers: [] }), refreshModelCatalog: () => Promise.resolve({ providers: [] }) }),
+);
+jest.mock('react-i18next', () => ({ useTranslation: () => ({ t: (key: string) => key }) }));
+jest.mock('react-native-paper', () => {
+  const React = jest.requireActual<typeof import('react')>('react');
+  return Object.fromEntries(['Button', 'Chip', 'Text', 'TextInput', 'SegmentedButtons'].map(name => [name, (props: object) => React.createElement(name, props)]));
+});
+interface TestNode {
+  props: {
+    value?: string;
+    options: { value: string; label: string }[];
+    label: string;
+    children: string;
+    selected: boolean;
+    onChangeText(value: string): void;
+    onValueChange(value: string): void;
+    onPress(): void;
+  };
+  findAllByType(type: string): TestNode[];
+  findByType(type: string): TestNode;
+}
+interface TestView {
+  root: TestNode;
+  unmount(): void;
+}
+(globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+const { create, act } = jest.requireActual<{ create: (element: React.ReactElement) => TestView; act: (work: () => Promise<void>) => Promise<void> }>(
+  require.resolve('react-test-renderer', { paths: [require.resolve('jest-expo/package.json')] }),
+);
+
+it('saves human fields through both screens and uses the default model after remount', async () => {
+  mockValues.clear();
+  let view!: ReturnType<typeof create>;
+  await act(async () => {
+    await Promise.resolve();
+    view = create(
+      <ConfigFocusContext.Provider value={{ providerId: 'selected', field: 'api-key' }}>
+        <AIProviderSettings />
+      </ConfigFocusContext.Provider>,
+    );
+  });
+  const change = async (label: string, value: string) => {
+    await act(async () => {
+      await Promise.resolve();
+      view.root.findAllByType('TextInput').find((item: { props: { label: string } }) => item.props.label === label)!.props.onChangeText(value);
+    });
+  };
+  const press = async (label: string) => {
+    await act(async () => {
+      await Promise.resolve();
+      view.root.findAllByType('Button').find((item: { props: { children: string } }) => item.props.children === label)!.props.onPress();
+    });
+  };
+  expect(view.root.findAllByType('AISettingsSelect')).toHaveLength(0);
+  expect(view.root.findAllByType('Button').some(item => item.props.children === 'AISettings.AddProvider')).toBe(false);
+  await change('AISettings.ProviderName', 'Personal account');
+  await change('ExternalAPI.BaseURL', 'https://example.test');
+  await change('ExternalAPI.APIKey', 'secret');
+  await press('AISettings.SaveProvider');
+  expect((await loadAISettings()).providers[0]).toMatchObject({ name: 'Personal account', id: 'provider-1' });
+  await press('AISettings.ConfigureModels');
+  expect(mockNavigate).toHaveBeenCalledWith('ConfigDetail', { page: 'models', providerId: 'provider-1' });
+  await act(async () => {
+    await Promise.resolve();
+    view.unmount();
+    view = create(<AIModelSettings />);
+  });
+  await change('AISettings.ModelName', 'Reasoning model');
+  await change('AISettings.ProviderModelName', 'vendor/reasoning-v9');
+  await act(async () => {
+    await Promise.resolve();
+    view.root.findByType('SegmentedButtons').props.onValueChange('responses');
+  });
+  await press('AISettings.SaveModel');
+  expect(await loadExternalAPIConfig()).toMatchObject({ providerId: 'provider-1', modelId: 'model-2', wireModelId: 'vendor/reasoning-v9', apiMode: 'responses' });
+  await act(async () => {
+    await Promise.resolve();
+    view.unmount();
+    view = create(<AIModelSettings />);
+  });
+  const defaultSelector = view.root.findAllByType('AISettingsSelect').find(item => item.props.label === 'AISettings.DefaultModel')!;
+  expect(defaultSelector.props.options.find(item => item.value === defaultSelector.props.value)?.label).toContain('Reasoning model');
+  expect(view.root.findAllByType('TextInput').map((item: { props: { label: string } }) => item.props.label)).toEqual(['AISettings.ModelName', 'AISettings.ProviderModelName']);
+  await act(async () => {
+    await Promise.resolve();
+    view.unmount();
+  });
+});
+
+it('opens the provider and existing model named by a remediation target', async () => {
+  mockValues.clear();
+  mockValues.set(
+    'memeloop_ai_settings_v2',
+    JSON.stringify({
+      version: 2,
+      providers: [
+        { id: 'first', name: 'First', baseURL: 'https://first.test/v1', apiKey: 'secret', models: [] },
+        {
+          id: 'target',
+          name: 'Target',
+          baseURL: 'https://target.test/v1',
+          apiKey: 'secret',
+          models: [
+            { id: 'm1', name: 'First model', wireModelId: 'first-wire', apiMode: 'responses' },
+            { id: 'm2', name: 'Target model', wireModelId: 'target-wire', apiMode: 'responses' },
+          ],
+        },
+      ],
+    }),
+  );
+  let view: TestView;
+  await act(async () => {
+    await Promise.resolve();
+    view = create(
+      <ConfigFocusContext.Provider value={{ providerId: 'target', modelId: 'm2', field: 'model' }}>
+        <AIModelSettings />
+      </ConfigFocusContext.Provider>,
+    );
+  });
+  expect(view!.root.findAllByType('TextInput').find(item => item.props.label === 'AISettings.ProviderModelName')?.props.value).toBe('target-wire');
+  await act(async () => {
+    await Promise.resolve();
+    view.unmount();
+    view = create(
+      <ConfigFocusContext.Provider value={{ providerId: 'target', field: 'api-key' }}>
+        <AIProviderSettings />
+      </ConfigFocusContext.Provider>,
+    );
+  });
+  expect(view!.root.findAllByType('TextInput').find(item => item.props.label === 'AISettings.ProviderName')?.props.value).toBe('Target');
+  await act(async () => {
+    await Promise.resolve();
+    view.unmount();
+  });
+});
+
+it('offers a working provider setup action instead of empty model selectors', async () => {
+  mockValues.clear();
+  mockNavigate.mockClear();
+  let view: TestView;
+  await act(async () => {
+    await Promise.resolve();
+    view = create(<AIModelSettings />);
+  });
+  expect(view!.root.findAllByType('AISettingsSelect')).toHaveLength(0);
+  await act(async () => {
+    await Promise.resolve();
+    view.root.findAllByType('Button').find(item => item.props.children === 'AISettings.AddProvider')!.props.onPress();
+  });
+  expect(mockNavigate).toHaveBeenCalledWith('ConfigDetail', { page: 'external-api' });
+  await act(async () => {
+    await Promise.resolve();
+    view.unmount();
+  });
+});

@@ -3,9 +3,12 @@ import {
   AgentSessionProvider,
   ConversationTimelineWindowController,
   createAgentRunLogDetailLoader,
+  createMessageTextDetailLoader,
   getGoalPanelLabels,
   type MemeLoopChatAdapter,
+  type MemeLoopMessageDetailLoader,
   NativeAgentChatView,
+  NativeConversationBindingDialog,
   NativeGoalDialog,
   type NativeMemeLoopSendMessageInput,
   useAgentSession,
@@ -14,6 +17,7 @@ import {
 import { useIsFocused } from '@react-navigation/native';
 import type { StackScreenProps } from '@react-navigation/stack';
 import { setStringAsync } from 'expo-clipboard';
+import { readAgentRpcMessageDetailPage } from 'memeloop/mobile';
 import {
   type AgentDeviceRpcClient,
   agentRunErrorFromUnknown,
@@ -27,7 +31,7 @@ import {
   type GoalClient,
   type RemoteAgentExecutionTarget,
 } from 'memeloop/mobile';
-import { type FC, useCallback, useEffect, useLayoutEffect, useMemo, useState, useSyncExternalStore } from 'react';
+import { type FC, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { useTranslation } from 'react-i18next';
 import { ScrollView, StyleSheet, Text, View } from 'react-native';
 import { Button, Dialog, IconButton, List, Menu, Portal, useTheme } from 'react-native-paper';
@@ -37,8 +41,11 @@ import type { RootStackParameterList } from '../../App';
 import { getActiveMobileAgentLoopService, type MobileAgentLoopService, observeActiveMobileAgentMessages } from '../../services/AgentLoopService';
 import { getConfiguredMobileAgentLoopService } from '../../services/AgentLoopService/configuredRuntime';
 import { mobileAgentStorage } from '../../services/AgentStorageService';
+import { mobileConversationBindings } from '../../services/ConversationEntryService';
+import { selectConversationEntry } from '../../services/ConversationEntryService/entrySelection';
 import { deviceNetworkService } from '../../services/DeviceNetworkService';
 import { createSecureDurableId } from '../../services/SecureIdService';
+import { useConfigStore } from '../../store/config';
 import { navigationReference } from '../../utils/RootNavigation';
 import { createMobileAgentSessionClients, startMobileAgentSession } from './agentSessionClients';
 import {
@@ -60,10 +67,10 @@ import { useConversationBranches } from './useConversationBranches';
 import { LOCAL_EXECUTION_TARGET_ID, REMOTE_EXECUTION_TARGET_PREFIX, selectMobileExecutionTarget, useExecutionTargetSelection } from './useExecutionTargetSelection';
 import { useLocalGoalAvailability } from './useLocalGoalAvailability';
 import { useMobileExecutionSnapshot } from './useMobileExecutionSnapshot';
+import { useMobileParticipants } from './useMobileParticipants';
 import { useRemoteConversationSync } from './useRemoteConversationSync';
 import { useSessionResource } from './useSessionResource';
 
-const INITIAL_CONVERSATION_ID = 'memeloop:primary';
 const DEFAULT_AGENT_DEFINITION_ID = 'memeloop:general-assistant';
 
 const styles = StyleSheet.create({
@@ -147,6 +154,7 @@ function AgentChatSession({
       cancel: (targetConversationId, signal) => executionAdapter.cancel(targetConversationId, signal),
       delete: (request, signal) => executionAdapter.delete(request, signal),
       retry: (request, signal) => executionAdapter.retry(request, signal),
+      continueConversation: (id, requestId, signal) => executionAdapter.continueConversation(id, requestId, signal),
       subscribeToTransientMessages: observeActiveMobileAgentMessages,
     }), [conversationId, executionAdapter, remoteClient]);
 
@@ -226,6 +234,7 @@ function AgentChatSessionView({
   const [goalOpen, setGoalOpen] = useState(false);
   const [agentPickerOpen, setAgentPickerOpen] = useState(false);
   const [actionsOpen, setActionsOpen] = useState(false);
+  const [bindingOpen, setBindingOpen] = useState(false);
   const [settingsMode, setSettingsMode] = useState<'prompt' | 'parameters'>();
   const [openingMain, setOpeningMain] = useState(false);
   const [mainConversationError, setMainConversationError] = useState<Error>();
@@ -275,18 +284,20 @@ function AgentChatSessionView({
     setGoalOpen(false);
     const target = presentation.settingTarget;
     if (target.kind === 'provider') {
-      navigationReference.navigate('Config', {
-        focusItem: 'external-api',
+      navigationReference.navigate('ConfigDetail', {
+        page: target.field === 'baseUrl' || target.field === 'apiKey' ? 'external-api' : 'models',
+        providerId: target.providerId,
         focusField: target.field === 'apiKey' ? 'api-key' : target.field === 'baseUrl' ? 'base-url' : target.field === 'apiMode' ? 'api-mode' : 'model',
       });
-    } else if (target.kind === 'model') navigationReference.navigate('Config', { focusItem: 'external-api', focusField: 'model' });
-    else if (target.section === 'network') {
-      navigationReference.navigate('Config', { focusItem: 'device-network', focusField: 'cloud-url' });
+    } else if (target.kind === 'model') {
+      navigationReference.navigate('ConfigDetail', { page: 'models', providerId: target.providerId, modelId: target.modelId, focusField: 'model' });
+    } else if (target.section === 'network') {
+      navigationReference.navigate('ConfigDetail', { page: 'device-network' });
     }
     return Promise.resolve();
   }, []);
   const executionSnapshot = useMobileExecutionSnapshot(executionAdapter, conversationId);
-  const loadMessageDetail = useMemo(() =>
+  const loadRunLogDetail = useMemo(() =>
     createAgentRunLogDetailLoader({
       pull: async ({ cursor, limit, maxBytes, message, signal }) => {
         const reference = message.detailRef;
@@ -322,6 +333,19 @@ function AgentChatSessionView({
         };
       },
     }), [controller, localPeerId, remoteClient, t]);
+  const loadTextDetail = useMemo(() =>
+    createMessageTextDetailLoader(async (request, options) => {
+      if (request.identity.conversationId !== conversationId) throw new Error('message_detail_conversation_mismatch');
+      const local = await mobileAgentStorage.readMessageDetailPage(request, options);
+      if (local !== null) return local;
+      const target = executionAdapter.getSnapshot(conversationId).target;
+      if (target?.kind !== 'remote') return null;
+      return readAgentRpcMessageDetailPage(remoteClient(target.peerId), request, options);
+    }), [conversationId, executionAdapter, remoteClient]);
+  const loadMessageDetail = useMemo<MemeLoopMessageDetailLoader>(() => async (message, request) => {
+    if (request.toolInput || request.toolResult) return loadTextDetail(message, request);
+    return await loadRunLogDetail(message, request) ?? await loadTextDetail(message, request);
+  }, [loadRunLogDetail, loadTextDetail]);
   const exportMessage = useCallback((messageId: string, options: { signal: AbortSignal }) =>
     exportStoredMessage({
       conversationId,
@@ -331,7 +355,19 @@ function AgentChatSessionView({
       signal: options.signal,
     }), [conversationId, t]);
   const loadVisibleAttachments = useMemo(() => createMobileVisibleAttachmentLoader(mobileAgentStorage), []);
+  const conversationMentions = useMemo(() => ({
+    createRequestId: createPortableRequestId,
+    search: async ({ query, limit, signal }: { query: string; limit: number; signal: AbortSignal }) => {
+      signal.throwIfAborted();
+      const rows = await mobileAgentStorage.searchMentionableConversations(query, limit);
+      signal.throwIfAborted();
+      return rows;
+    },
+    deliver: async (input: { requestId: string; sourceConversationId: string; recipientConversationIds: readonly string[]; text: string }) =>
+      (await getLoopService()).deliverConversationMention(input),
+  }), [getLoopService]);
   const baseAdapter = useAgentSessionCoreAdapter<NativeMemeLoopSendMessageInput>({
+    conversationMentions,
     conversationId,
     timelineController,
     createId: createPortableRequestId,
@@ -385,8 +421,20 @@ function AgentChatSessionView({
       disabled: !device.trusted,
     })),
   ], [agentLoopDevices, localPeerId, t]);
+  const { participants, composerDraft, participantError } = useMobileParticipants({
+    conversationId,
+    name: snapshot.agent?.name,
+    messages: snapshot.messages,
+    localPeerId,
+    controller,
+    revision: snapshot.revision,
+    ready: Boolean(snapshot.agent) && !snapshot.loading,
+    onConversationChange,
+  });
   const adapter = useMemo(() => ({
     ...baseAdapter,
+    participants,
+    composerDraft,
     isRunning: baseAdapter.isRunning || ['queued', 'running', 'cancelling'].includes(executionSnapshot.status),
     editing,
     executionTargets,
@@ -398,9 +446,12 @@ function AgentChatSessionView({
       if (latestTurnId) await baseAdapter.retryTurn(latestTurnId);
     },
     loadVisibleAttachments,
-    error: mainConversationError ?? sessionStartError ?? executionSnapshot.error ?? baseAdapter.error,
+    error: participantError ?? mainConversationError ?? sessionStartError ?? executionSnapshot.error ?? baseAdapter.error,
   }), [
     activeExecutionTargetId,
+    participants,
+    composerDraft,
+    participantError,
     baseAdapter,
     editing,
     conversationId,
@@ -414,6 +465,8 @@ function AgentChatSessionView({
   ]);
   const nativeLabels = useMemo(() => ({
     send: t('AgentChat.SendEditedMessage'),
+    continueConversation: t('AgentChat.ContinueConversation'),
+    stopGenerating: t('AgentChat.StopGenerating'),
     copyMessage: t('AgentChat.CopyMessage'),
     retryTurn: t('AgentChat.RetryTurn'),
     editing: {
@@ -432,6 +485,7 @@ function AgentChatSessionView({
     working: t('AgentChat.Working'),
     completedWork: (steps: number) => t('AgentChat.CompletedWork', { steps }),
     toolGroup: (steps: number) => t('AgentChat.ToolGroup', { steps }),
+    loadedToolCalls: (count: number) => t('AgentChat.LoadedToolCalls', { count }),
     toolInput: t('AgentChat.ToolInput'),
     toolResult: t('AgentChat.ToolResult'),
     toolInputTruncated: t('AgentChat.ToolInputTruncated'),
@@ -456,11 +510,10 @@ function AgentChatSessionView({
     navigation: t('AgentChat.TimelineNavigation'),
     turn: (index: number, total: number) => t('AgentChat.TimelineTurn', { index, total }),
     compacted: (count: number) => t('AgentChat.TimelineCompacted', { count }),
-    loadEarlier: t('AgentChat.LoadEarlier'),
-    loadLater: t('AgentChat.LoadLater'),
     seek: t('AgentChat.TimelineSeek'),
     close: t('AgentChat.TimelineClose'),
     newMessages: (count: number) => t('AgentChat.NewMessages', { count }),
+    backToLatest: t('AgentChat.BackToLatest'),
     moreResponses: (count: number) => t('AgentChat.TimelineMoreResponses', { count }),
   }), [t]);
 
@@ -515,6 +568,15 @@ function AgentChatSessionView({
           }}
         />
       )}
+      <NativeConversationBindingDialog
+        open={bindingOpen}
+        conversationId={conversationId}
+        port={mobileConversationBindings}
+        locale={i18n.language}
+        onClose={() => {
+          setBindingOpen(false);
+        }}
+      />
       <NativeAgentChatView
         adapter={adapter}
         headerActions={
@@ -533,6 +595,14 @@ function AgentChatSessionView({
               />
             }
           >
+            <Menu.Item
+              leadingIcon='link-variant'
+              title={t('ConversationEntry.Title')}
+              onPress={() => {
+                setActionsOpen(false);
+                setBindingOpen(true);
+              }}
+            />
             {settingsClient && (
               <Menu.Item
                 leadingIcon='robot-outline'
@@ -624,15 +694,18 @@ function AgentChatSessionView({
   );
 }
 
-export const AgentChat: FC<StackScreenProps<RootStackParameterList, 'AgentChat'>> = ({ navigation }) => {
+export const AgentChat: FC<StackScreenProps<RootStackParameterList, 'AgentChat'>> = ({ navigation, route }) => {
   const { t } = useTranslation();
   const theme = useTheme();
-  const [conversationId, setConversationId] = useState(INITIAL_CONVERSATION_ID);
+  const [conversationId, setConversationId] = useState('');
   const [historyOpen, setHistoryOpen] = useState(false);
   const [localPeerId, setLocalPeerId] = useState<string>();
   const [agentLoopDevices, setAgentLoopDevices] = useState<Device[]>([]);
   const [activeExecutionTargetId, setActiveExecutionTargetId] = useState(LOCAL_EXECUTION_TARGET_ID);
   const [initializationError, setInitializationError] = useState<Error>();
+  const resolvedEntry = useRef<{ key: string; conversationId: string } | undefined>(undefined);
+  const entryKey = JSON.stringify([route.key, route.params?.entryKey, route.params?.conversationId]);
+  const requestedConversationId = route.params?.conversationId;
   const directoryController = useMemo(() => new MobileConversationDirectoryController(mobileAgentStorage), []);
   const directory = useSyncExternalStore(
     directoryController.subscribe,
@@ -647,6 +720,8 @@ export const AgentChat: FC<StackScreenProps<RootStackParameterList, 'AgentChat'>
 
   useEffect(() => {
     const controller = new AbortController();
+    setInitializationError(undefined);
+    setLocalPeerId(undefined);
     let unsubscribe: (() => void) | undefined;
     void (async () => {
       try {
@@ -655,23 +730,31 @@ export const AgentChat: FC<StackScreenProps<RootStackParameterList, 'AgentChat'>
         await directoryController.start();
         const initialDirectoryError = directoryController.getSnapshot().error;
         if (initialDirectoryError) throw initialDirectoryError;
-        let items = directoryController.getSnapshot().items;
-        if (items.length === 0) {
-          await mobileAgentStorage.appendLocalEvent({
-            conversationId: INITIAL_CONVERSATION_ID,
-            eventId: createSecureDurableId('mobile-metadata'),
-            kind: 'metadataPatch',
-            originNodeId: identity.peerId,
-            patch: { definitionId: DEFAULT_AGENT_DEFINITION_ID, isUserInitiated: true, title: t('AgentChat.NewConversationTitle') },
-            timestamp: Date.now(),
-          });
-          await directoryController.refresh();
-          const refreshedDirectoryError = directoryController.getSnapshot().error;
-          if (refreshedDirectoryError) throw refreshedDirectoryError;
-          items = directoryController.getSnapshot().items;
-        }
         controller.signal.throwIfAborted();
-        setConversationId(current => items.some(item => item.conversationId === current) ? current : items[0].conversationId);
+        const selectedConversationId = resolvedEntry.current?.key === entryKey
+          ? resolvedEntry.current.conversationId
+          : await selectConversationEntry({
+            requestedConversationId,
+            defaultConversationId: useConfigStore.getState().defaultConversationId,
+            exists: async id => (await mobileAgentStorage.getConversationMeta(id)) !== null,
+            create: async () => {
+              controller.signal.throwIfAborted();
+              const id = createSecureDurableId('mobile-conversation');
+              await mobileAgentStorage.appendLocalEvent({
+                conversationId: id,
+                eventId: createSecureDurableId('mobile-metadata'),
+                kind: 'metadataPatch',
+                originNodeId: identity.peerId,
+                patch: { definitionId: DEFAULT_AGENT_DEFINITION_ID, isUserInitiated: true, title: t('AgentChat.NewConversationTitle') },
+                timestamp: Date.now(),
+              });
+              return id;
+            },
+          });
+        controller.signal.throwIfAborted();
+        resolvedEntry.current = { key: entryKey, conversationId: selectedConversationId };
+        await directoryController.refresh();
+        setConversationId(selectedConversationId);
         setLocalPeerId(identity.peerId);
         const devices = await deviceNetworkService.listDevices();
         const selectDevices = (values: readonly Device[]) =>
@@ -691,7 +774,7 @@ export const AgentChat: FC<StackScreenProps<RootStackParameterList, 'AgentChat'>
       controller.abort(new Error('mobile_agent_chat_unmounted'));
       unsubscribe?.();
     };
-  }, [directoryController, t]);
+  }, [directoryController, entryKey, requestedConversationId, t]);
 
   const createConversation = useCallback(async () => {
     if (!localPeerId) return;
@@ -707,8 +790,9 @@ export const AgentChat: FC<StackScreenProps<RootStackParameterList, 'AgentChat'>
     await directoryController.refresh();
     const directoryError = directoryController.getSnapshot().error;
     if (directoryError) throw directoryError;
+    resolvedEntry.current = { key: entryKey, conversationId: nextConversationId };
     setConversationId(nextConversationId);
-  }, [directoryController, localPeerId, t]);
+  }, [directoryController, entryKey, localPeerId, t]);
 
   const activeTitle = directory.items.find(item => item.conversationId === conversationId)?.title;
   useLayoutEffect(() => {
@@ -772,6 +856,7 @@ export const AgentChat: FC<StackScreenProps<RootStackParameterList, 'AgentChat'>
                   descriptionNumberOfLines={1}
                   left={props => <List.Icon {...props} icon={conversation.conversationId === conversationId ? 'chat' : 'chat-outline'} />}
                   onPress={() => {
+                    resolvedEntry.current = { key: entryKey, conversationId: conversation.conversationId };
                     setConversationId(conversation.conversationId);
                     setHistoryOpen(false);
                   }}
@@ -820,6 +905,7 @@ export const AgentChat: FC<StackScreenProps<RootStackParameterList, 'AgentChat'>
             setActiveExecutionTargetId={setActiveExecutionTargetId}
             onConversationChange={async id => {
               await directoryController.refresh();
+              resolvedEntry.current = { key: entryKey, conversationId: id };
               setConversationId(id);
             }}
           />

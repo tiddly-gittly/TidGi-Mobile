@@ -6,6 +6,8 @@ import { registerCustomWikiFolderPathGetter, WIKI_FOLDER_PATH } from '../constan
 import { expoFileSystemStorage } from '../utils/expoFileSystemStorage';
 
 export interface IWikiWorkspace {
+  /** Stable paired-desktop origin; independent of local display name or network address. */
+  remoteSource?: { peerId: string; workspaceId: string };
   /**
    * Allow reading file attachments in the workspace.
    */
@@ -58,6 +60,8 @@ export interface IWikiWorkspace {
   wikiFolderLocation: string;
 }
 export interface IHtmlWorkspace {
+  /** Stable paired-desktop origin; independent of local display name or network address. */
+  remoteSource?: { peerId: string; workspaceId: string };
   /**
    * Display order for workspace list (lower number = higher priority)
    */

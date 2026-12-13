@@ -6,3 +6,18 @@ export function selectMobilePairingMultiaddrs(multiaddrs: readonly string[]): st
   if (addresses.length === 0) throw new Error('pairing_invite_requires_websocket');
   return addresses;
 }
+
+/** Parse an explicit route; the service checks current trust before choosing reconnect or two-device confirmation. */
+export function parseMobileDirectPairingAddress(value: string): { peerId: string; multiaddrs: string[] } {
+  const multiaddrs = [...new Set(value.trim().split(/\s+/u).filter(Boolean))];
+  const peerIds = multiaddrs.map(address => /\/p2p\/([^/]+)$/u.exec(address)?.[1]);
+  const peerId = peerIds[0];
+  if (peerId === undefined || peerIds.some(candidate => candidate !== peerId) || multiaddrs.some(address => !address.startsWith('/'))) {
+    throw new Error('pairing_direct_address_invalid');
+  }
+  return { peerId, multiaddrs: selectMobilePairingMultiaddrs(multiaddrs) };
+}
+
+export function canAdvertiseMobilePairingInvite(multiaddrs: readonly string[]): boolean {
+  return multiaddrs.some(address => /\/wss?(?:\/|$)/u.test(address));
+}

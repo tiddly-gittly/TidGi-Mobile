@@ -1,4 +1,5 @@
 import { LIN_ONETWO_WIKI } from '../../../constants/webview';
+import { type ConfigDetailPage, configDetailPages } from '../detailPages';
 import { PreferenceSectionSchema } from './types';
 
 export const preferenceSections: PreferenceSectionSchema[] = [
@@ -35,6 +36,11 @@ export const preferenceSections: PreferenceSectionSchema[] = [
         configKey: 'hideStatusBar',
       },
     ],
+  },
+  {
+    id: 'agent-and-devices',
+    titleKey: 'Preference.AgentAndDevices',
+    items: (Object.keys(configDetailPages) as ConfigDetailPage[]).map(key => ({ type: 'page', key, ...configDetailPages[key] })),
   },
   {
     id: 'performance',
@@ -87,7 +93,7 @@ export const preferenceSections: PreferenceSectionSchema[] = [
   },
   {
     id: 'sync',
-    titleKey: 'Preference.Sync',
+    titleKey: 'Preference.WikiSyncAndStorage',
     items: [
       {
         type: 'custom',
@@ -114,29 +120,6 @@ export const preferenceSections: PreferenceSectionSchema[] = [
         buttonTitleKey: 'Preference.ClearServerList',
         buttonMode: 'text',
         actionId: 'clear-server-list',
-      },
-    ],
-  },
-  {
-    id: 'external-api',
-    titleKey: 'Preference.ExternalAPI',
-    items: [{
-      type: 'custom',
-      key: 'external-api',
-      titleKey: 'Preference.ExternalAPI',
-      customKey: 'external-api',
-    }],
-  },
-  {
-    id: 'device-network',
-    titleKey: 'Preference.DeviceNetwork',
-    items: [
-      {
-        type: 'custom',
-        key: 'device-network',
-        titleKey: 'Preference.DeviceNetwork',
-        descriptionKey: 'Preference.DeviceNetworkDescription',
-        customKey: 'device-network',
       },
     ],
   },

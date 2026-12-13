@@ -43,12 +43,22 @@ When('I tap the settings icon', async () => {
 });
 
 When('I press back', async () => {
+  let fromSettingsDetail = false;
+  for (const page of ['device-network', 'external-api', 'models']) {
+    try {
+      await detoxExpect(element(by.id(`config-detail-${page}`))).toBeVisible();
+      fromSettingsDetail = true;
+      break;
+    } catch { /* Another screen is active. */ }
+  }
   await device.pressBack();
-  await waitForElement(by.id('main-menu-screen'), UI_TIMEOUT, 'main-menu-screen after back');
+  const destination = fromSettingsDetail ? 'config-screen' : 'main-menu-screen';
+  await waitForElement(by.id(destination), UI_TIMEOUT, `${destination} after back`, 'visible');
 });
 
 // ── Settings / Config screen ──────────────────────────────────────────────────
 
-Then('I should see the settings screen', async () => {
-  await waitForElement(by.id('config-screen'), UI_TIMEOUT, 'config-screen (settings)', 'visible');
+Then(/^I should see the settings(?: "(device-network|external-api|models)" detail)? screen$/, async (page?: string) => {
+  const screen = page ? `config-detail-${page}` : 'config-screen';
+  await waitForElement(by.id(screen), UI_TIMEOUT, screen, 'visible');
 });

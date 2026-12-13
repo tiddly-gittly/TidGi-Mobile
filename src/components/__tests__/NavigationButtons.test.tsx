@@ -92,5 +92,5 @@ it.each(
   }
   agent.props.onPress();
   workspace.props.onPress();
-  expect(mockNavigate.mock.calls).toEqual([['AgentChat'], ['CreateWorkspace']]);
+  expect(mockNavigate.mock.calls).toEqual([['AgentChat', { conversationId: undefined, entryKey: expect.any(String) }], ['CreateWorkspace']]);
 });
