@@ -84,7 +84,7 @@
     "immer": "^10.1.1",
     "json5": "^2.2.3",
     "lodash": "^4.17.21",
-    "memeloop": "0.3.18",
+    "memeloop": "0.3.19",
     "p-timeout": "^6.1.4",
     "react": "19.1.0",
     "react-i18next": "^15.4.0",
