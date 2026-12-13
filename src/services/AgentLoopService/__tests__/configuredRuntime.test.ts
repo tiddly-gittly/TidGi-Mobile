@@ -1,5 +1,10 @@
 import type { AISettings } from '../../ExternalAPIService/config';
 const mockListActive = jest.fn<Promise<{ items: Array<{ conversationId: string }> }>, [string]>();
+const mockActiveRuns = jest.fn<Promise<Array<{ runId: string }>>, []>();
+const mockWorkflowConfig = {
+  workflowSettings: { 'builtin:agent-tool-loop/default': { defaultSendMode: 'queue', threshold: 0.73 } },
+  smallModel: { providerId: 'configured-provider', modelId: 'selected-model' },
+};
 const mockLoadConfig = jest.fn<
   Promise<
     {
@@ -26,7 +31,10 @@ jest.mock('memeloop/mobile', () => ({
   createMissingProviderSettingAgentRunError: () => 'provider key required',
 }));
 jest.mock('memeloop/mobile/providers', () => ({ createFetchLLMProvider: (options: { name: string }) => mockProviderFactory(options) }));
-jest.mock('../../AgentStorageService', () => ({ mobileAgentStorage: { goals: { listActive: (peerId: string) => mockListActive(peerId) } } }));
+jest.mock('../../../store/config', () => ({ useConfigStore: { getState: () => mockWorkflowConfig } }));
+jest.mock('../../AgentStorageService', () => ({
+  mobileAgentStorage: { goals: { listActive: (peerId: string) => mockListActive(peerId) }, listActive: () => mockActiveRuns() },
+}));
 jest.mock('../../DeviceNetworkService', () => ({ deviceNetworkService: { getLocalIdentity: () => Promise.resolve({ peerId: 'phone-peer' }) } }));
 jest.mock('../../ExternalAPIService/config', () => ({ loadExternalAPIConfig: () => mockLoadConfig(), loadAISettings: () => mockLoadSettings() }));
 jest.mock(
@@ -50,6 +58,7 @@ describe('configured mobile goal startup', () => {
   beforeEach(() => {
     jest.clearAllMocks();
     mockListActive.mockResolvedValue({ items: [] });
+    mockActiveRuns.mockResolvedValue([]);
     mockLoadSettings.mockResolvedValue({
       version: 2,
       providers: [{
@@ -76,6 +85,18 @@ describe('configured mobile goal startup', () => {
     expect(mockListActive).toHaveBeenCalledWith('phone-peer');
     expect(mockLoadConfig).not.toHaveBeenCalled();
     expect(mockInitializeService).not.toHaveBeenCalled();
+  });
+
+  it('recovers queued sends without active goals and reads shared workflow preferences from the current configuration', async () => {
+    mockActiveRuns.mockResolvedValue([{ runId: 'queued' }]);
+    await restoreConfiguredMobileGoals();
+    const workflow = mockRuntimeConstructor.mock.calls[0][6] as {
+      getWorkflowSettings(profile: { id: string; scriptReference: { kind: 'builtin'; id: string } }): unknown;
+      getSmallModel(): unknown;
+    };
+    expect(workflow.getWorkflowSettings({ id: 'agent', scriptReference: { kind: 'builtin', id: 'builtin:agent-tool-loop/default' } }))
+      .toEqual({ defaultSendMode: 'queue', threshold: 0.73 });
+    expect(workflow.getSmallModel()).toEqual(mockWorkflowConfig.smallModel);
   });
 
   it('initializes the singleton directly from app startup for persisted active goals', async () => {

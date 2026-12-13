@@ -621,6 +621,11 @@ export class MobileAgentStorage implements FullAgentStorage, AtomicAgentRetrySto
     return row ? parseJson(row.definitionJson) as AgentDefinition : null;
   }
 
+  public async listAgentDefinitions(): Promise<AgentDefinition[]> {
+    const rows = await (await this.database()).getAllAsync<{ definitionJson: string }>('SELECT definitionJson FROM definitions ORDER BY id');
+    return rows.map(row => parseJson(row.definitionJson) as AgentDefinition);
+  }
+
   public async saveAgentInstance(meta: AgentInstanceMeta): Promise<void> {
     await this.mutate(async database => {
       await database.runAsync(

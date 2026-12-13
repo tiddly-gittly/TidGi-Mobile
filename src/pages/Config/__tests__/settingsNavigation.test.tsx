@@ -71,6 +71,12 @@ jest.mock('../AI/AIModelSettings', () => ({
     return React.createElement('ModelPage', { focus: jest.requireActual<typeof import('../focus')>('../focus').useConfigFocus() });
   },
 }));
+jest.mock('../AI/WorkflowSettings', () => ({
+  WorkflowSettings: () => {
+    const React = jest.requireActual<typeof import('react')>('react');
+    return React.createElement('WorkflowPage', { focus: jest.requireActual<typeof import('../focus')>('../focus').useConfigFocus() });
+  },
+}));
 
 interface Node {
   props: { testID?: string; placeholder?: string; focus?: unknown; onPress(): void; onChangeText(value: string): void };
@@ -105,10 +111,10 @@ afterEach(async () => {
   });
 });
 
-it('opens each of the three dedicated pages from actual preference rows without mutating settings', async () => {
+it('opens each dedicated page from actual preference rows without mutating settings', async () => {
   await render(<Config {...configProps} />);
   const entries = view.root.findAllByType('ListItem');
-  expect(entries.map(entry => entry.props.testID)).toEqual(['config-open-device-network', 'config-open-external-api', 'config-open-models']);
+  expect(entries.map(entry => entry.props.testID)).toEqual(['config-open-device-network', 'config-open-external-api', 'config-open-models', 'config-open-workflows']);
   for (const entry of entries) {
     await act(async () => {
       await Promise.resolve();
@@ -119,6 +125,7 @@ it('opens each of the three dedicated pages from actual preference rows without 
     ['ConfigDetail', { page: 'device-network' }],
     ['ConfigDetail', { page: 'external-api' }],
     ['ConfigDetail', { page: 'models' }],
+    ['ConfigDetail', { page: 'workflows' }],
   ]);
   expect(mockSet).not.toHaveBeenCalled();
   expect(view.root.findAllByType('DevicePage')).toHaveLength(0);
@@ -143,10 +150,10 @@ it('keeps dedicated entries searchable by their description and restores all ent
     await Promise.resolve();
     search.props.onChangeText('');
   });
-  expect(view.root.findAllByType('ListItem')).toHaveLength(3);
+  expect(view.root.findAllByType('ListItem')).toHaveLength(4);
 });
 
-it.each([['device-network', 'DevicePage'], ['external-api', 'ProviderPage'], ['models', 'ModelPage']] as const)(
+it.each([['device-network', 'DevicePage'], ['external-api', 'ProviderPage'], ['models', 'ModelPage'], ['workflows', 'WorkflowPage']] as const)(
   'mounts only the requested %s detail page and passes focused field context',
   async (page: ConfigDetailPage, component) => {
     const props = { route: { key: 'detail', name: 'ConfigDetail', params: { page, focusField: 'api-key', providerId: 'isolated-provider' } } } as unknown as React.ComponentProps<
@@ -169,7 +176,7 @@ it('clears detail focus when navigating from a targeted provider to another deta
   expect(view.root.findByType('ModelPage').props.focus).toEqual({ item: 'models', field: undefined, providerId: undefined });
 });
 
-it.each(['device-network', 'external-api', 'models'] as const)('returns from %s through the real stack router to the settings home', async page => {
+it.each(['device-network', 'external-api', 'models', 'workflows'] as const)('returns from %s through the real stack router to the settings home', async page => {
   const router = StackRouter({ initialRouteName: 'Config' });
   const options = { routeNames: ['Config', 'ConfigDetail'], routeParamList: {}, routeGetIdList: {} };
   let state = router.getInitialState(options);
@@ -196,6 +203,6 @@ it.each(['device-network', 'external-api', 'models'] as const)('returns from %s 
     await Promise.resolve();
     view.update(<Config {...homeProps} />);
   });
-  expect(view.root.findAllByType('ListItem')).toHaveLength(3);
+  expect(view.root.findAllByType('ListItem')).toHaveLength(4);
   expect(mockSet).not.toHaveBeenCalled();
 });

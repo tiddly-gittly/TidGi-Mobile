@@ -101,9 +101,8 @@ async function waitForRemoteRun(
     }
     const { status } = response;
     if (!status) throw new Error('mobile_remote_run_status_missing');
-    if (status.state === 'completed') return;
+    if (status.state === 'completed' || status.state === 'cancelled') return;
     if (status.state === 'failed') throw safeRemoteRunError(status.error);
-    if (status.state === 'cancelled') throw new Error('mobile_remote_run_cancelled');
     await waitForNextPoll(500, signal);
   }
 }
@@ -130,13 +129,14 @@ function waitForNextPoll(milliseconds: number, signal: AbortSignal): Promise<voi
  * public snapshots remain exclusively in RemoteAgentExecutionCoordinator.
  */
 export class MobileRemoteExecutionAdapter {
-  private readonly activeRemoteRuns = new Map<string, ActiveRemoteRun>();
+  private readonly activeRemoteRuns = new Map<string, ActiveRemoteRun & { poll: AbortController }>();
   private readonly branchAcceptances = new Map<string, () => void>();
   private readonly coordinator: RemoteAgentExecutionCoordinator;
   private readonly mutationResults = new Map<string, MutationResult>();
 
   public constructor(private readonly options: MobileRemoteExecutionAdapterOptions) {
     this.coordinator = new RemoteAgentExecutionCoordinator({
+      allowConcurrentSends: true,
       localPeerId: options.localPeerId,
       createId: () => options.createId(),
       executeLocal: async (request, callOptions) => {
@@ -147,13 +147,20 @@ export class MobileRemoteExecutionAdapter {
           callOptions.signal,
         );
         const service = await options.getLocalLoopService();
-        this.branchAcceptances.get(request.provenance.requestId)?.();
-        const result = await service.executePreparedMessage({
-          ...request.provenance,
-          ...(attachment === undefined ? {} : { attachment }),
-          message: request.message,
-          ...(request.wikiTiddlers === undefined ? {} : { wikiTiddlers: request.wikiTiddlers }),
-        }, callOptions.signal);
+        const result = await service.executePreparedMessage(
+          {
+            ...request.provenance,
+            ...(request.sendMode === undefined ? {} : { sendMode: request.sendMode }),
+            ...(attachment === undefined ? {} : { attachment }),
+            message: request.message,
+            ...(request.wikiTiddlers === undefined ? {} : { wikiTiddlers: request.wikiTiddlers }),
+          },
+          callOptions.signal,
+          () => {
+            this.branchAcceptances.get(request.provenance.requestId)?.();
+            callOptions.onRunAccepted?.();
+          },
+        );
         if (result.error) throw result.error;
         return { runId: result.runId };
       },
@@ -178,11 +185,13 @@ export class MobileRemoteExecutionAdapter {
           conversationId: request.provenance.conversationId,
           definitionId: request.provenance.definitionId,
           message: request.message,
+          ...(request.sendMode === undefined ? {} : { sendMode: request.sendMode }),
           requestId: request.provenance.requestId,
           turnId: request.provenance.turnId,
           ...pending,
         }, { signal: callOptions.signal });
         this.branchAcceptances.get(request.provenance.requestId)?.();
+        callOptions.onRunAccepted?.();
         await this.trackRemoteRun({
           client,
           conversationId: request.provenance.conversationId,
@@ -283,10 +292,21 @@ export class MobileRemoteExecutionAdapter {
       cancelLocal: async (request) => {
         await options.getActiveLocalLoopService()?.cancel(request.provenance.conversationId);
       },
-      cancelRemote: async (request) => {
+      cancelRemote: async (request, { signal }) => {
         if (request.target.kind !== 'remote') throw new Error('mobile_remote_target_required');
-        const active = this.takeRemoteRun(request.provenance.conversationId, request.target.peerId);
-        if (active) await active.client.cancel({ runId: active.runId });
+        const { peerId } = request.target;
+        const runs = [...this.activeRemoteRuns.values()].filter(run => run.conversationId === request.provenance.conversationId && run.peerId === peerId);
+        // A single remote turn can be stopped even if its status poll is stuck.
+        // For overlapping sends, never mistake a queued draft for the running turn.
+        let current = runs.at(0);
+        if (runs.length > 1) {
+          const statuses = await Promise.all(runs.map(async run => ({ run, ...(await run.client.getRunStatus({ runId: run.runId }, { signal })) })));
+          current = statuses.find(item => item.status?.state === 'running')?.run;
+        }
+        if (current && this.activeRemoteRuns.get(current.runId) === current) {
+          await current.client.cancel({ runId: current.runId });
+          current.poll.abort();
+        }
       },
       syncConversation: (peerId, conversationId, callOptions) => options.syncConversation(peerId, conversationId, callOptions.signal),
       onListenerError: error => {
@@ -316,6 +336,8 @@ export class MobileRemoteExecutionAdapter {
     attachment?: AgentAttachmentInput,
     wikiTiddlers?: readonly WikiTiddlerAttachment[],
     signal?: AbortSignal,
+    sendMode?: string,
+    onRunAccepted?: () => void,
   ): Promise<RemoteAgentExecutionResult> {
     const { generation } = this.coordinator.getSnapshot(conversationId);
     const definitionId = await this.definitionId(conversationId, signal);
@@ -328,9 +350,10 @@ export class MobileRemoteExecutionAdapter {
         definitionId,
       }),
       message,
+      ...(sendMode === undefined ? {} : { sendMode }),
       ...(attachment === undefined ? {} : { attachment }),
       ...(wikiTiddlers === undefined ? {} : { wikiTiddlers }),
-    });
+    }, { onRunAccepted });
   }
 
   /** Resume the staged branch through the same coordinator and durable turn identity. */
@@ -653,21 +676,26 @@ export class MobileRemoteExecutionAdapter {
     return target;
   }
 
-  private async trackRemoteRun(run: ActiveRemoteRun, signal: AbortSignal): Promise<void> {
-    this.activeRemoteRuns.set(run.conversationId, run);
+  private async trackRemoteRun(input: ActiveRemoteRun, signal: AbortSignal): Promise<void> {
+    const poll = new AbortController();
+    const abort = () => {
+      poll.abort(signal.reason);
+    };
+    if (signal.aborted) abort();
+    else signal.addEventListener('abort', abort, { once: true });
+    const run = { ...input, poll };
+    this.activeRemoteRuns.set(run.runId, run);
     try {
-      await waitForRemoteRun(run.client, run.runId, signal, () => this.options.syncConversation(run.peerId, run.conversationId, signal));
+      await waitForRemoteRun(run.client, run.runId, poll.signal, () => this.options.syncConversation(run.peerId, run.conversationId, poll.signal));
+    } catch (error) {
+      if (signal.aborted || !poll.signal.aborted) throw error;
     } finally {
-      const active = this.takeRemoteRun(run.conversationId, run.peerId, run.runId);
-      if (active && signal.aborted) await active.client.cancel({ runId: active.runId }).catch(() => undefined);
+      signal.removeEventListener('abort', abort);
+      if (this.activeRemoteRuns.get(run.runId) === run) {
+        this.activeRemoteRuns.delete(run.runId);
+        if (signal.aborted) await run.client.cancel({ runId: run.runId }).catch(() => undefined);
+      }
     }
-  }
-
-  private takeRemoteRun(conversationId: string, peerId: string, runId?: string): ActiveRemoteRun | undefined {
-    const active = this.activeRemoteRuns.get(conversationId);
-    if (!active || active.peerId !== peerId || (runId !== undefined && active.runId !== runId)) return undefined;
-    this.activeRemoteRuns.delete(conversationId);
-    return active;
   }
 
   private async localRetryResponse(

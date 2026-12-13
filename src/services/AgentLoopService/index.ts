@@ -29,6 +29,7 @@ import {
   prepareAgentExecutionModelRequest,
   resolveAgentLoopCapabilities,
   resolveAgentModelConfig,
+  resolveAgentModelRoute,
 } from 'memeloop/mobile';
 
 import { type MobileAgentStorage, mobileAgentStorage } from '../AgentStorageService';
@@ -58,6 +59,7 @@ export interface PreparedMobileAgentExecution {
   definitionId: string;
   message: string;
   requestId: string;
+  sendMode?: string;
   turnId: string;
   wikiTiddlers?: readonly WikiTiddlerAttachment[];
 }
@@ -170,6 +172,7 @@ export class MobileAgentLoopService {
       providerId: llmProvider.name || 'test-provider',
     },
     private readonly modelProviderRegistry?: MobileModelRegistry,
+    workflow?: Pick<AgentFrameworkContext, 'getWorkflowSettings'> & { getSmallModel?: () => AgentModelConfig | undefined },
   ) {
     if (localNodeId.trim() === '') throw new Error('mobile_agent_local_peer_id_required');
     this.localNodeId = localNodeId.trim();
@@ -180,7 +183,7 @@ export class MobileAgentLoopService {
       executionNodeId: this.localNodeId,
       idFactory: () => this.idFactory('mobile-agent-goal'),
       getRuntime: () => Promise.resolve(this.runtime),
-      supportsGoal: input => this.supportsGoal(input),
+      supportsGoal: input => resolveAgentLoopCapabilities(this.frameworkContext, input),
       onError: error => {
         console.warn('[MobileAgentLoop] Goal continuation failed', error);
       },
@@ -225,6 +228,15 @@ export class MobileAgentLoopService {
       localNodeId: this.localNodeId,
       llmProvider,
       defaultModelConfig: { providerId: modelRoute.providerId, modelId: modelRoute.modelId },
+      getWorkflowSettings: workflow?.getWorkflowSettings,
+      resolveSmallModelRoute: () => {
+        const registry = context.modelProviderRegistry!;
+        const selection = workflow?.getSmallModel?.();
+        if (selection && registry.getConfig(selection.providerId)?.models.some(model => model.modelId === selection.modelId)) {
+          return Promise.resolve(resolveAgentModelRoute(registry, selection));
+        }
+        return Promise.resolve(resolveAgentModelRoute(registry, context.defaultModelConfig!));
+      },
       modelProviderRegistry: modelProviderRegistry ?? createMobileModelRegistry([{ provider: llmProvider, route: modelRoute }]),
       tools: createStubToolRegistry(),
       promptPlugins: new Map(),
@@ -400,13 +412,14 @@ export class MobileAgentLoopService {
   }
 
   private async cancelCurrentRun(conversationId: string): Promise<void> {
-    const active = this.activeRuns.get(conversationId);
-    if (active) {
-      await this.cancelActiveRun(active, new Error('agent_run_cancelled'));
-      if (this.activeRuns.get(conversationId) === active) this.activeRuns.delete(conversationId);
-      return;
-    }
-    await this.runtime.cancelAgent(conversationId);
+    // The most recently admitted request may still be queued. Stop only the
+    // current turn, including one recovered before this view was mounted.
+    const runs = (await this.storage.listActive()).filter(run => run.conversationId === conversationId);
+    const current = runs.find(run => run.state === 'running') ?? runs.find(run => run.state === 'accepted');
+    if (!current) return;
+    const active = this.activeRuns.get(current.runId);
+    if (active) await this.cancelActiveRun(active);
+    else await this.runtime.cancelRun(current.runId);
   }
 
   /** Release host observers and abort every in-flight turn before replacing runtime configuration. */
@@ -448,14 +461,16 @@ export class MobileAgentLoopService {
     text: string,
     preparedUserMessage?: ChatMessage,
     signal?: AbortSignal,
+    sendMode?: string,
   ): Promise<SendMessageResult> {
-    return this.executeMessage(conversationId, text, preparedUserMessage, signal);
+    return this.executeMessage(conversationId, text, preparedUserMessage, signal, sendMode);
   }
 
   /** Execute a coordinator-prepared turn without replacing its durable IDs. */
   public async executePreparedMessage(
     input: PreparedMobileAgentExecution,
     signal?: AbortSignal,
+    onAccepted?: () => void,
   ): Promise<SendMessageResult> {
     if (
       input.conversationId.trim() === '' ||
@@ -497,6 +512,7 @@ export class MobileAgentLoopService {
         this.runtime.sendMessage({
           conversationId: input.conversationId,
           message: input.message,
+          ...(input.sendMode === undefined ? {} : { sendMode: input.sendMode }),
           requestId: input.requestId,
           requestPeerId: this.localNodeId,
           turnId: input.turnId,
@@ -512,6 +528,7 @@ export class MobileAgentLoopService {
           },
         }),
       signal,
+      onAccepted,
     );
   }
 
@@ -561,6 +578,7 @@ export class MobileAgentLoopService {
     text: string,
     preparedUserMessage?: ChatMessage,
     signal?: AbortSignal,
+    sendMode?: string,
   ): Promise<SendMessageResult> {
     signal?.throwIfAborted();
     const userMessage = preparedUserMessage ?? await this.createMessage(conversationId, 'user', text);
@@ -573,6 +591,7 @@ export class MobileAgentLoopService {
         this.runtime.sendMessage({
           conversationId,
           message: text,
+          ...(sendMode === undefined ? {} : { sendMode }),
           requestId,
           requestPeerId: this.localNodeId,
           turnId: userMessage.turnId,
@@ -603,10 +622,8 @@ export class MobileAgentLoopService {
     requestId: string,
     start: () => Promise<MemeLoopRunHandle>,
     signal?: AbortSignal,
+    onAccepted?: () => void,
   ): Promise<SendMessageResult> {
-    signal?.throwIfAborted();
-    if (this.isShuttingDown()) throw new Error('mobile_agent_runtime_shutting_down');
-    await this.cancelCurrentRun(conversationId);
     signal?.throwIfAborted();
     if (this.isShuttingDown()) throw new Error('mobile_agent_runtime_shutting_down');
     const turnMessages: ChatMessage[] = [];
@@ -614,10 +631,11 @@ export class MobileAgentLoopService {
       if (message.turnId === turnId) turnMessages.push(message);
     });
     const controller = new AbortController();
+    let runId: string | undefined;
     const onAbort = () => {
       const reason = signal?.reason instanceof Error ? signal.reason : new Error('agent_run_cancelled');
       controller.abort(reason);
-      const active = this.activeRuns.get(conversationId);
+      const active = runId === undefined ? undefined : this.activeRuns.get(runId);
       if (active?.controller === controller) {
         void this.cancelActiveRun(active, reason).catch((error: unknown) => {
           console.warn('[MobileAgentLoop] Failed to cancel aborted run', { error, runId: active.runId });
@@ -635,14 +653,16 @@ export class MobileAgentLoopService {
         this.pendingStarts.delete(startPromise);
       }
       const active = { conversationId, controller, runId: handle.runId };
-      this.activeRuns.set(conversationId, active);
-      if (controller.signal.aborted || this.isShuttingDown()) {
+      runId = handle.runId;
+      this.activeRuns.set(runId, active);
+      if (controller.signal.aborted) {
         const reason = controller.signal.reason instanceof Error
           ? controller.signal.reason
           : new Error('agent_run_cancelled');
         await this.cancelActiveRun(active, reason);
         controller.signal.throwIfAborted();
       }
+      onAccepted?.();
       for (;;) {
         const status = await this.runtime.getRunStatus(handle.runId);
         if (!status) throw new Error('mobile_agent_run_status_missing');
@@ -674,13 +694,13 @@ export class MobileAgentLoopService {
     } finally {
       signal?.removeEventListener('abort', onAbort);
       unsubscribe();
-      const active = this.activeRuns.get(conversationId);
+      const active = runId === undefined ? undefined : this.activeRuns.get(runId);
       if (active?.controller === controller) {
         active.executionSettled = true;
         if (
           !active.cancelRequested ||
           (active.cancelSettled === true && active.cancelError === undefined)
-        ) this.activeRuns.delete(conversationId);
+        ) this.activeRuns.delete(active.runId);
       }
     }
   }
@@ -705,9 +725,9 @@ export class MobileAgentLoopService {
       executionSettled?: boolean;
       runId: string;
     },
-    reason: Error,
+    reason?: Error,
   ): Promise<void> {
-    if (!active.controller.signal.aborted) active.controller.abort(reason);
+    if (reason && !active.controller.signal.aborted) active.controller.abort(reason);
     if (!active.cancelPromise) {
       active.cancelRequested = true;
       active.cancelSettled = false;
@@ -716,8 +736,8 @@ export class MobileAgentLoopService {
         .then(() => {
           active.cancelError = undefined;
           active.cancelSettled = true;
-          if (active.executionSettled && this.activeRuns.get(active.conversationId) === active) {
-            this.activeRuns.delete(active.conversationId);
+          if (active.executionSettled && this.activeRuns.get(active.runId) === active) {
+            this.activeRuns.delete(active.runId);
           }
         })
         .catch((error: unknown) => {
@@ -743,20 +763,26 @@ export class MobileAgentLoopService {
     const pendingStarts = [...this.pendingStarts];
     if (pendingStarts.length > 0) await Promise.allSettled(pendingStarts);
     const activeRuns = [...this.activeRuns.entries()];
-    for (const [, active] of activeRuns) active.controller.abort(reason);
-
+    // Let core dispose preserve the unclaimed outbox. An explicit cancelRun on
+    // an accepted draft would withdraw it permanently before its user event.
     const cancellations = await Promise.allSettled(
-      activeRuns.map(([, active]) => this.cancelActiveRun(active, reason)),
+      activeRuns.map(async ([runId, active]) => {
+        if (!active.cancelRequested && (await this.runtime.getRunStatus(runId))?.state === 'accepted') {
+          active.controller.abort(reason);
+          return;
+        }
+        await this.cancelActiveRun(active, reason);
+      }),
     );
     const failures: unknown[] = [];
-    for (const [index, [conversationId, active]] of activeRuns.entries()) {
+    for (const [index, [runId, active]] of activeRuns.entries()) {
       const result = cancellations[index];
       if (result.status === 'fulfilled') {
-        if (this.activeRuns.get(conversationId) === active && active.cancelError === undefined) {
-          this.activeRuns.delete(conversationId);
+        if (this.activeRuns.get(runId) === active && active.cancelError === undefined) {
+          this.activeRuns.delete(runId);
         }
       } else {
-        failures.push(result.reason ?? new Error(`mobile_agent_shutdown_cancel_failed:${conversationId}`));
+        failures.push(result.reason ?? new Error(`mobile_agent_shutdown_cancel_failed:${runId}`));
       }
     }
     if (failures.length > 0) {

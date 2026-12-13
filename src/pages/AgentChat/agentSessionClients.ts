@@ -40,6 +40,7 @@ export interface MobileAgentSessionExecutor {
     attachment?: AgentAttachmentInput,
     wikiTiddlers?: readonly WikiTiddlerAttachment[],
     signal?: AbortSignal,
+    sendMode?: string,
   ): Promise<void>;
   subscribeToTransientMessages(conversationId: string, listener: (message: ChatMessage) => void): () => void;
 }
@@ -169,7 +170,7 @@ export function createMobileAgentSessionClients(
       throwIfAborted(callOptions?.signal);
       emitStatus(conversationId, { state: 'working' });
       try {
-        await executor.send(conversationId, content, attachment, wikiTiddlers, callOptions?.signal);
+        await executor.send(conversationId, content, attachment, wikiTiddlers, callOptions?.signal, callOptions?.sendMode);
         emitStatus(conversationId, { state: 'completed' });
       } catch (error) {
         emitStatus(conversationId, { state: 'failed' });

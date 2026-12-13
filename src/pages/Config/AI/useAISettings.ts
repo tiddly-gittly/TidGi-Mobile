@@ -51,6 +51,7 @@ export function useAISettings() {
           external_api_config_too_large: 'ExternalAPI.ErrorTooLarge',
           external_api_invalid_api_mode: 'ExternalAPI.ErrorInvalidAPIMode',
           external_api_invalid_identifier: 'ExternalAPI.ErrorInvalidIdentifier',
+          external_api_invalid_model_limit: 'Workflow.InvalidLimit',
           external_api_invalid_url: 'ExternalAPI.ErrorInvalidURL',
         } as Record<string, string>)[message] ?? 'ExternalAPI.ErrorStorage',
       );

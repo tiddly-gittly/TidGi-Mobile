@@ -223,8 +223,10 @@ describe('MobileRemoteExecutionAdapter attachment routing', () => {
       syncConversation,
     });
     adapter.switchTarget('custom-main', { kind: 'remote', peerId: 'mac-peer' });
-    await adapter.execute('custom-main', 'Continue the saved script');
-    expect(run).toMatchObject({ definitionId: 'personal-mjs', conversationId: 'custom-main', message: 'Continue the saved script' });
+    const accepted = jest.fn();
+    await adapter.execute('custom-main', 'Continue the saved script', undefined, undefined, undefined, 'custom', accepted);
+    expect(accepted).toHaveBeenCalledTimes(1);
+    expect(run).toMatchObject({ definitionId: 'personal-mjs', conversationId: 'custom-main', message: 'Continue the saved script', sendMode: 'custom' });
     expect(adapter.getSnapshot('custom-main').provenance?.definitionId).toBe('personal-mjs');
     expect(syncConversation).toHaveBeenCalledWith('mac-peer', 'custom-main', expect.any(AbortSignal));
     await adapter.dispose();
@@ -380,6 +382,8 @@ describe('MobileRemoteExecutionAdapter attachment routing', () => {
       'inspect',
       attachment,
       [{ tiddlerTitle: 'Design', workspaceName: 'Game' }],
+      undefined,
+      'compactFirst',
     );
 
     expect(writeAttachmentUploadChunk).toHaveBeenCalledTimes(2);
@@ -395,9 +399,11 @@ describe('MobileRemoteExecutionAdapter attachment routing', () => {
         attachment: { contentHash, filename: attachment.filename, mimeType: attachment.mimeType, size: bytes.byteLength },
         conversationId: 'conversation',
         message: 'inspect',
+        sendMode: 'compactFirst',
         wikiTiddlers: [{ tiddlerTitle: 'Design', workspaceName: 'Game' }],
       }),
       expect.any(AbortSignal),
+      expect.any(Function),
     );
     expect(abortAttachmentUpload).not.toHaveBeenCalled();
     await adapter.dispose();

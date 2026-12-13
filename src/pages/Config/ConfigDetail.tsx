@@ -4,10 +4,11 @@ import { ScrollView, StyleSheet } from 'react-native';
 import type { RootStackParameterList } from '../../App';
 import { AIModelSettings } from './AI/AIModelSettings';
 import { AIProviderSettings } from './AI/AIProviderSettings';
+import { WorkflowSettings } from './AI/WorkflowSettings';
 import { DeviceNetworkSettings } from './DeviceNetwork/DeviceNetworkSettings';
 import { ConfigFocusContext } from './focus';
 
-const pages = { 'device-network': DeviceNetworkSettings, 'external-api': AIProviderSettings, models: AIModelSettings };
+const pages = { 'device-network': DeviceNetworkSettings, 'external-api': AIProviderSettings, models: AIModelSettings, workflows: WorkflowSettings };
 
 export function ConfigDetail({ route }: StackScreenProps<RootStackParameterList, 'ConfigDetail'>) {
   const { page, focusField, providerId, modelId } = route.params;
