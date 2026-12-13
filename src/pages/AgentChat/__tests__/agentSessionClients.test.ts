@@ -94,10 +94,10 @@ describe('mobile shared session boundary', () => {
       'review attachment',
       source,
       wikiTiddlers,
-      { signal },
+      { signal, sendMode: 'custom' },
     );
 
-    expect(send).toHaveBeenCalledWith('conversation', 'review attachment', source, wikiTiddlers, signal);
+    expect(send).toHaveBeenCalledWith('conversation', 'review attachment', source, wikiTiddlers, signal, 'custom');
   });
 
   it('omits absent cursors from terminal message-page, window and turn-detail results', async () => {

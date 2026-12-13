@@ -2,6 +2,7 @@ import { createOpenAI } from '@ai-sdk/openai';
 import { AgentRunFailure, createMissingProviderSettingAgentRunError } from 'memeloop/mobile';
 import { createFetchLLMProvider } from 'memeloop/mobile/providers';
 
+import { useConfigStore } from '../../store/config';
 import { mobileAgentStorage } from '../AgentStorageService';
 import { deviceNetworkService } from '../DeviceNetworkService';
 import { loadAISettings, loadExternalAPIConfig } from '../ExternalAPIService/config';
@@ -9,6 +10,7 @@ import { loadCachedModelCatalog } from '../ModelCatalogService';
 import { createSecureDurableId } from '../SecureIdService';
 import { getMobileAgentLoopService, MobileAgentLoopService } from './index';
 import { createMobileModelRegistry } from './modelRoutes';
+import { workflowKey } from './workflows';
 
 /** Shared entry for foreground chat and persisted local goal recovery. */
 export async function getConfiguredMobileAgentLoopService(): Promise<MobileAgentLoopService> {
@@ -19,7 +21,7 @@ export async function getConfiguredMobileAgentLoopService(): Promise<MobileAgent
     const openai = createOpenAI({ baseURL: account.baseURL, apiKey: account.apiKey });
     return account.models.map(model => ({
       catalogProviderId: account.catalogProviderId,
-      route: { providerId: account.id, modelId: model.id, wireModelId: model.wireModelId, apiMode: model.apiMode },
+      route: { providerId: account.id, modelId: model.id, wireModelId: model.wireModelId, apiMode: model.apiMode, limit: model.limit },
       provider: createFetchLLMProvider({
         name: account.id,
         modelId: model.id,
@@ -43,7 +45,11 @@ export async function getConfiguredMobileAgentLoopService(): Promise<MobileAgent
   const configurationIdentity = JSON.stringify([identity.peerId, settings]);
   return getMobileAgentLoopService(
     configurationIdentity,
-    () => new MobileAgentLoopService(selected.provider, identity.peerId, mobileAgentStorage, createSecureDurableId, selected.route, registry),
+    () =>
+      new MobileAgentLoopService(selected.provider, identity.peerId, mobileAgentStorage, createSecureDurableId, selected.route, registry, {
+        getWorkflowSettings: profile => useConfigStore.getState().workflowSettings[workflowKey(profile)] ?? {},
+        getSmallModel: () => useConfigStore.getState().smallModel,
+      }),
   );
 }
 
@@ -51,6 +57,7 @@ export async function getConfiguredMobileAgentLoopService(): Promise<MobileAgent
 export async function restoreConfiguredMobileGoals(): Promise<void> {
   const identity = await deviceNetworkService.getLocalIdentity();
   const goals = await mobileAgentStorage.goals.listActive(identity.peerId);
-  if (goals.items.length === 0 || !await loadExternalAPIConfig()) return;
+  if (goals.items.length === 0 && !(await mobileAgentStorage.listActive()).length) return;
+  if (!await loadExternalAPIConfig()) return;
   await getConfiguredMobileAgentLoopService();
 }

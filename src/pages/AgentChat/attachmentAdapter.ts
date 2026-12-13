@@ -167,12 +167,13 @@ function createAttachmentSource(fileDescriptor: NativeMemeLoopFileAttachment): A
 export function prepareMobileSendMessage(
   input: NativeMemeLoopSendMessageInput,
   context: MemeLoopAttachmentSelectionContext,
-): { text: string; attachment?: AgentAttachmentInput; wikiTiddlers?: NativeMemeLoopSendMessageInput['wikiTiddlers'] } {
+): { text: string; attachment?: AgentAttachmentInput; sendMode?: string; wikiTiddlers?: NativeMemeLoopSendMessageInput['wikiTiddlers'] } {
   context.signal.throwIfAborted();
   const attachment = input.file ? createAttachmentSource(input.file) : undefined;
   context.signal.throwIfAborted();
   return {
     text: input.text,
+    ...(input.sendMode === undefined ? {} : { sendMode: input.sendMode }),
     ...(attachment ? { attachment } : {}),
     ...(input.wikiTiddlers ? { wikiTiddlers: input.wikiTiddlers } : {}),
   };

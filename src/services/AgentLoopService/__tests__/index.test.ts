@@ -13,7 +13,7 @@ const mockDisposeRuntime = jest.fn(() => Promise.resolve());
 const mockSuspendGoals = jest.fn(() => Promise.resolve());
 const mockRestoreGoals = jest.fn(() => Promise.resolve());
 const mockResolveCapabilities = jest.fn((..._arguments: unknown[]) => Promise.resolve({ goal: true }));
-let goalOptions: { supportsGoal?: (input: { conversationId: string; definitionId: string }) => Promise<boolean> } | undefined;
+let goalOptions: { supportsGoal?: (input: { conversationId: string; definitionId: string }) => Promise<{ goal: boolean }> } | undefined;
 const mockPauseGoal = jest.fn(() => Promise.resolve(null));
 const mockCancelRun = jest.fn(() => Promise.resolve(true));
 const mockGetRunStatus = jest.fn(() =>
@@ -131,6 +131,7 @@ function message(messageId: string, role: ChatMessage['role'], lamportClock: num
 function createStorage(): MobileAgentStorage {
   return {
     inbox: { listPending: jest.fn().mockResolvedValue([]) },
+    listActive: jest.fn().mockResolvedValue([{ conversationId: 'conversation', runId: 'run-1', state: 'running' }]),
     getPendingConversationBranchReplacement: jest.fn().mockResolvedValue(null),
     getConversationMeta: jest.fn().mockResolvedValue({
       conversationId: 'conversation',
@@ -158,7 +159,7 @@ describe('MobileAgentLoopService', () => {
     const input = { conversationId: 'conversation', definitionId: 'selected' };
     mockResolveCapabilities.mockResolvedValueOnce({ goal: true }).mockResolvedValueOnce({ goal: false });
     expect(await service.supportsGoal(input)).toBe(true);
-    expect(await goalOptions!.supportsGoal!(input)).toBe(false);
+    expect(await goalOptions!.supportsGoal!(input)).toEqual({ goal: false });
     expect(mockResolveCapabilities).toHaveBeenNthCalledWith(1, runtimeContext, input);
     expect(mockResolveCapabilities).toHaveBeenNthCalledWith(2, runtimeContext, input);
   });
@@ -244,7 +245,33 @@ describe('MobileAgentLoopService', () => {
     const service = new MobileAgentLoopService({} as ILLMProvider, 'phone-peer-id', createStorage());
     await service.cancel('conversation');
     expect(mockPauseGoal).toHaveBeenCalledWith('conversation');
-    expect(mockCancelAgent).toHaveBeenCalledWith('conversation');
+    expect(mockCancelRun).toHaveBeenCalledWith('run-1');
+    expect(mockCancelAgent).not.toHaveBeenCalled();
+  });
+
+  it('acknowledges simultaneous requests by handle, stops the running turn only and retains queued work until shutdown', async () => {
+    const storage = createStorage();
+    const service = new MobileAgentLoopService({} as ILLMProvider, 'phone-peer-id', storage);
+    mockGetRunStatus.mockResolvedValue({ runId: 'run-1', state: 'running' });
+    for (const runId of ['run-1', 'run-2']) {
+      mockSendMessage.mockImplementationOnce(input => Promise.resolve({ ...input, state: 'accepted', runId }));
+    }
+    const start = (turnId: string, sendMode: string, onAccepted: () => void) =>
+      service.executePreparedMessage({ conversationId: 'conversation', definitionId: 'assistant', message: turnId, requestId: turnId, turnId, sendMode }, undefined, onAccepted);
+    const accepted = jest.fn();
+    const first = start('first', 'supplement', accepted);
+    const second = start('second', 'queue', accepted);
+    while (accepted.mock.calls.length < 2) await Promise.resolve();
+    expect(mockSendMessage).toHaveBeenNthCalledWith(2, expect.objectContaining({ sendMode: 'queue' }));
+    expect(mockCancelRun).not.toHaveBeenCalled();
+    expect(mockCancelAgent).not.toHaveBeenCalled();
+    await service.cancel('conversation');
+    mockGetRunStatus.mockResolvedValueOnce({ runId: 'run-1', state: 'cancelled' });
+    await first;
+    expect(mockCancelRun.mock.calls).toEqual([['run-1']]);
+    await service.shutdown();
+    await second;
+    expect(mockCancelRun.mock.calls).toEqual([['run-1'], ['run-2']]);
   });
 
   it('emits only a turn delta even when the durable store represents a 100k-message conversation', async () => {
@@ -427,6 +454,17 @@ describe('MobileAgentLoopService', () => {
     await expect(service.cancel('conversation')).resolves.toBeUndefined();
     expect(mockCancelRun).toHaveBeenCalledTimes(2);
     await expect(service.shutdown()).resolves.toBeUndefined();
+  });
+
+  it('detaches polling without withdrawing an accepted outbox entry on reconfiguration', async () => {
+    const service = new MobileAgentLoopService({} as ILLMProvider, 'phone-peer-id', createStorage());
+    mockGetRunStatus.mockResolvedValue({ runId: 'run-1', state: 'accepted' });
+    const pending = service.sendMessage('conversation', 'waiting', message('queued', 'user', 2), undefined, 'queue');
+    while (mockGetRunStatus.mock.calls.length === 0) await Promise.resolve();
+    await service.shutdown();
+    await pending;
+    expect(mockCancelRun).not.toHaveBeenCalled();
+    expect(mockDisposeRuntime).toHaveBeenCalledTimes(1);
   });
 
   it('serializes replacement and caller abort against one in-flight cancellation', async () => {

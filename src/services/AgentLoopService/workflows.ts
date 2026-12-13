@@ -1,0 +1,85 @@
+import {
+  getBuiltinLoopProfiles,
+  type LoopProfile,
+  type LoopScriptCapabilities,
+  resolveAgentLoopCapabilities,
+  resolveWorkflowSettings,
+  type WorkflowSendMode,
+  type WorkflowSetting,
+  type WorkflowSettings,
+} from 'memeloop/mobile';
+import type { MobileAgentStorage } from '../AgentStorageService';
+
+/** Script inspection is independent of credentials, provider setup and run recovery. */
+export function inspectMobileWorkflow(storage: MobileAgentStorage, profile: LoopProfile, conversationId?: string) {
+  return resolveAgentLoopCapabilities({
+    storage,
+    resolveAgentDefinition: () => Promise.resolve({ ...profile, systemPrompt: profile.systemPrompt ?? '', tools: profile.tools ?? [], version: profile.version ?? '1' }),
+  }, { definitionId: profile.id, conversationId });
+}
+
+export async function readMobileWorkflow(
+  storage: MobileAgentStorage,
+  conversationId: string,
+  preferences: Readonly<Record<string, WorkflowSettings>>,
+) {
+  const metadata = await storage.getConversationMeta(conversationId);
+  if (!metadata) throw new Error('mobile_conversation_not_found');
+  const profile = getBuiltinLoopProfiles().find(candidate => candidate.id === metadata.definitionId) ?? await storage.getAgentDefinition(metadata.definitionId);
+  if (!profile) throw new Error('mobile_agent_definition_not_found');
+  const capabilities = await inspectMobileWorkflow(storage, profile, conversationId);
+  const preferred = resolveWorkflowSettings(capabilities, preferences[workflowKey(profile)]).defaultSendMode;
+  return {
+    goal: capabilities.goal === true,
+    sendModes: capabilities.sendModes,
+    defaultSendMode: typeof preferred === 'string' ? preferred : undefined,
+  };
+}
+
+export function workflowKey(profile: Pick<LoopProfile, 'id' | 'loopId' | 'scriptReference'>): string {
+  const reference = profile.scriptReference;
+  if (reference?.kind === 'source') return `profile:${profile.id}`;
+  if (reference?.kind === 'specifier') return `specifier:${reference.specifier}`;
+  return reference?.id ?? `legacy:${profile.loopId ?? 'agent-tool-loop'}`;
+}
+
+export function workflowFields(capabilities: LoopScriptCapabilities): Record<string, WorkflowSetting> {
+  const fields = Object.fromEntries(Object.entries(capabilities.settings ?? {}).filter(([, field]) => !field.requires));
+  const modes = capabilities.sendModes ?? [];
+  if (modes.length > 1) {
+    const field = Object.hasOwn(fields, 'defaultSendMode') ? fields.defaultSendMode : undefined;
+    fields.defaultSendMode = {
+      type: 'select',
+      label: field?.label ?? 'Default send mode',
+      default: modes.find(mode => mode.id === field?.default)?.id ?? modes[0].id,
+      options: modes,
+    };
+  } else {
+    delete fields.defaultSendMode;
+  }
+  return fields;
+}
+
+const builtinLabels = new Map([
+  ['Supplement this turn', 'Workflow.Supplement'],
+  ['Queue for next turn', 'Workflow.Queue'],
+  ['Interrupt and send', 'Workflow.Interrupt'],
+  ['Compact before sending', 'Workflow.CompactFirst'],
+  ['Default send mode', 'Workflow.DefaultSendMode'],
+  ['Automatic compaction threshold', 'Workflow.Threshold'],
+  ['Manual compaction model', 'Workflow.ManualModel'],
+  ['Title model', 'Workflow.SmallModel'],
+  ['Current model', 'Workflow.CurrentModel'],
+]);
+
+export function workflowLabel(label: string, translate: (key: string) => string): string {
+  const key = builtinLabels.get(label);
+  return key ? translate(key) : label;
+}
+
+export function localizedMode(mode: WorkflowSendMode, translate: (key: string) => string): WorkflowSendMode {
+  const label = workflowLabel(mode.label, translate);
+  const key = builtinLabels.get(mode.label);
+  const description = mode.description ?? (key ? translate(`${key}Help`) : undefined);
+  return { ...mode, label, ...(description ? { description } : {}) };
+}

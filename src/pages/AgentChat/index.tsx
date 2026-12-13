@@ -40,6 +40,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import type { RootStackParameterList } from '../../App';
 import { getActiveMobileAgentLoopService, type MobileAgentLoopService, observeActiveMobileAgentMessages } from '../../services/AgentLoopService';
 import { getConfiguredMobileAgentLoopService } from '../../services/AgentLoopService/configuredRuntime';
+import { localizedMode } from '../../services/AgentLoopService/workflows';
 import { mobileAgentStorage } from '../../services/AgentStorageService';
 import { mobileConversationBindings } from '../../services/ConversationEntryService';
 import { selectConversationEntry } from '../../services/ConversationEntryService/entrySelection';
@@ -65,7 +66,7 @@ import { RemoteAgentPicker } from './RemoteAgentPicker';
 import { mobileExecutionTarget, MobileRemoteExecutionAdapter } from './remoteExecutionAdapter';
 import { useConversationBranches } from './useConversationBranches';
 import { LOCAL_EXECUTION_TARGET_ID, REMOTE_EXECUTION_TARGET_PREFIX, selectMobileExecutionTarget, useExecutionTargetSelection } from './useExecutionTargetSelection';
-import { useLocalGoalAvailability } from './useLocalGoalAvailability';
+import { useWorkflowAvailability } from './useLocalGoalAvailability';
 import { useMobileExecutionSnapshot } from './useMobileExecutionSnapshot';
 import { useMobileParticipants } from './useMobileParticipants';
 import { useRemoteConversationSync } from './useRemoteConversationSync';
@@ -148,9 +149,14 @@ function AgentChatSession({
         }
         return getBuiltinLoopProfiles().find(definition => definition.id === definitionId) ?? await mobileAgentStorage.getAgentDefinition(definitionId);
       },
-      send: async (targetConversationId, content, attachment, wikiTiddlers, signal) => {
-        await executionAdapter.execute(targetConversationId, content, attachment, wikiTiddlers, signal);
-      },
+      // The coordinator's snapshot owns run lifetime and late errors. The
+      // composer can safely release a draft once its run has been admitted.
+      send: (targetConversationId, content, attachment, wikiTiddlers, signal, sendMode) =>
+        new Promise<void>((resolve, reject) => {
+          void executionAdapter.execute(targetConversationId, content, attachment, wikiTiddlers, signal, sendMode, resolve).then(() => {
+            resolve();
+          }, reject);
+        }),
       cancel: (targetConversationId, signal) => executionAdapter.cancel(targetConversationId, signal),
       delete: (request, signal) => executionAdapter.delete(request, signal),
       retry: (request, signal) => executionAdapter.retry(request, signal),
@@ -247,14 +253,15 @@ function AgentChatSessionView({
     conversationId,
     settingsClient ? activeExecutionTargetId.slice(REMOTE_EXECUTION_TARGET_PREFIX.length) : undefined,
   );
-  const goalAvailable = useLocalGoalAvailability({
+  const workflow = useWorkflowAvailability({
     conversationId,
     definitionId: snapshot.agent?.agentDefId,
     remoteClient: settingsClient,
     focused: isFocused,
     refreshKey: actionsOpen,
-    getLoopService,
   });
+  const goalAvailable = workflow.goal;
+  const sendModes = useMemo(() => workflow.sendModes?.map(mode => localizedMode(mode, t)), [workflow.sendModes, t]);
   useEffect(() => {
     if (!goalAvailable) setGoalOpen(false);
   }, [goalAvailable]);
@@ -374,6 +381,8 @@ function AgentChatSessionView({
     exportMessage,
     loadMessageDetail,
     prepareSendMessage: prepareMobileSendMessage,
+    sendModes,
+    defaultSendMode: workflow.defaultSendMode,
   });
   const branches = useConversationBranches(
     conversationId,
@@ -465,6 +474,7 @@ function AgentChatSessionView({
   ]);
   const nativeLabels = useMemo(() => ({
     send: t('AgentChat.SendEditedMessage'),
+    sendMode: t('Workflow.SendOptions'),
     continueConversation: t('AgentChat.ContinueConversation'),
     stopGenerating: t('AgentChat.StopGenerating'),
     copyMessage: t('AgentChat.CopyMessage'),

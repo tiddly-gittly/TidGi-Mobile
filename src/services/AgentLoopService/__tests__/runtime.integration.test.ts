@@ -35,6 +35,7 @@ import { type AgentSqlDatabase, MobileAgentStorage } from '../../AgentStorageSer
 import { installMobileCrypto } from '../../MobileCryptoService';
 import { MobileAgentLoopService } from '..';
 import { createMobileModelRegistry } from '../modelRoutes';
+import { readMobileWorkflow } from '../workflows';
 
 const openTestDatabases = new Set<Database.Database>();
 
@@ -116,7 +117,16 @@ describe('Mobile real MemeLoop runtime without WebCrypto', () => {
   it('returns selected catalog capabilities for generated routes and custom compatible accounts', async () => {
     const { EMBEDDED_MODEL_CATALOG } = jest.requireActual<typeof import('memeloop/model-catalog')>('memeloop/model-catalog');
     const storage = new MobileAgentStorage(() => Promise.resolve(testDatabase()));
-    const model = { id: 'vendor/reasoning', name: 'Reasoning', reasoning: true, attachment: false, toolCall: true, reasoningEfforts: ['low', 'high'] as const, temperature: false };
+    const model = {
+      id: 'vendor/reasoning',
+      name: 'Reasoning',
+      reasoning: true,
+      attachment: false,
+      toolCall: true,
+      reasoningEfforts: ['low', 'high'] as const,
+      temperature: false,
+      limit: { context: 262144, input: 250000, output: 16384 },
+    };
     const catalog = {
       ...EMBEDDED_MODEL_CATALOG,
       providers: [
@@ -127,6 +137,9 @@ describe('Mobile real MemeLoop runtime without WebCrypto', () => {
     const route = { providerId: 'provider-generated', modelId: 'model-generated', wireModelId: model.id, apiMode: 'responses' as const };
     const provider: ILLMProvider = { name: route.providerId, async *chat() {} };
     const registry = createMobileModelRegistry([{ provider, route, catalogProviderId: 'selected-preset' }], catalog);
+    expect(registry.resolve(route.providerId, route.modelId).limit).toEqual(model.limit);
+    const override = createMobileModelRegistry([{ provider, route: { ...route, limit: { context: 258000 } }, catalogProviderId: 'selected-preset' }], catalog);
+    expect(override.resolve(route.providerId, route.modelId).limit).toEqual({ ...model.limit, context: 258000 });
     const service = new MobileAgentLoopService(provider, 'phone-peer', storage, namespace => namespace + ':catalog', route, registry);
     try {
       await storage.appendLocalEvent({
@@ -143,6 +156,61 @@ describe('Mobile real MemeLoop runtime without WebCrypto', () => {
         .toEqual({ reasoningEffort: 'high' });
       const custom = createMobileModelRegistry([{ provider, route }], { ...catalog, providers: [catalog.providers[1]] });
       expect(custom.getCatalogModel?.(route.providerId, route.modelId)).toEqual(model);
+    } finally {
+      await service.shutdown();
+    }
+  });
+
+  it('uses the selected small model for compact-first, excluding the pending draft, and keeps the original transcript', async () => {
+    installMobileCrypto();
+    const storage = new MobileAgentStorage(() => Promise.resolve(testDatabase()));
+    const conversationId = 'compact-first';
+    const definitionId = 'memeloop:general-assistant';
+    await storage.appendLocalEvent({
+      conversationId,
+      kind: 'metadataPatch',
+      eventId: 'compact-meta',
+      timestamp: 1,
+      originNodeId: 'phone-peer',
+      patch: { definitionId, isUserInitiated: true },
+    });
+    const requests: PortableLlmRequest[] = [];
+    const provider: ILLMProvider = {
+      name: 'offline-provider',
+      async *chat(request) {
+        requests.push(request);
+        yield Promise.resolve({ type: 'text-delta' as const, id: 'answer', text: request.logicalModelId === 'small' ? 'TRANSFER-ONLY' : 'answer' });
+        yield { type: 'finish', finishReason: 'stop' };
+      },
+    };
+    const route = { providerId: 'offline-provider', modelId: 'main', wireModelId: 'main', apiMode: 'responses' as const };
+    const small = { ...route, modelId: 'small', wireModelId: 'small' };
+    const registry = createMobileModelRegistry([{ provider, route }, { provider, route: small }]);
+    let sequence = 0;
+    const service = new MobileAgentLoopService(provider, 'phone-peer', storage, namespace => `${namespace}:compact-${++sequence}`, route, registry, {
+      getWorkflowSettings: () => ({ defaultSendMode: 'queue', manualModel: 'free' }),
+      getSmallModel: () => ({ providerId: small.providerId, modelId: small.modelId }),
+    });
+    try {
+      expect(await readMobileWorkflow(storage, conversationId, { 'builtin:agent-tool-loop/default': { defaultSendMode: 'queue' } })).toMatchObject({ defaultSendMode: 'queue' });
+      expect((await service.sendMessage(conversationId, 'OLD-QUESTION')).state).toBe('completed');
+      const result = await service.executePreparedMessage({
+        conversationId,
+        definitionId,
+        requestId: 'compact-request',
+        turnId: 'compact-turn',
+        message: 'NEW-DRAFT',
+        sendMode: 'compactFirst',
+      });
+      if (result.error) throw result.error;
+      expect(requests.map(request => request.logicalModelId)).toEqual(['main', 'small', 'main']);
+      expect(JSON.stringify(requests[1].messages)).toContain('OLD-QUESTION');
+      expect(JSON.stringify(requests[1].messages)).not.toContain('NEW-DRAFT');
+      expect(JSON.stringify(requests[2].messages)).toContain('TRANSFER-ONLY');
+      expect(JSON.stringify(requests[2].messages).match(/NEW-DRAFT/g)).toHaveLength(1);
+      const page = await storage.getMessagePage(conversationId, { limit: 50, maxBytes: 262144 });
+      if (page.reset) throw new Error('unexpected reset');
+      expect(page.items.filter(message => message.role === 'user').map(message => message.content)).toEqual(['OLD-QUESTION', 'NEW-DRAFT']);
     } finally {
       await service.shutdown();
     }
@@ -200,6 +268,75 @@ describe('Mobile real MemeLoop runtime without WebCrypto', () => {
       expect(page.items.some(message => message.content === 'answer-2')).toBe(true);
       expect(new Set(page.items.map(message => message.turnId)).size).toBe(1);
     } finally {
+      await adapter.dispose();
+      await service.shutdown();
+    }
+  });
+
+  it('admits a queued draft before the running provider finishes and cancels only the current run', async () => {
+    installMobileCrypto();
+    const storage = new MobileAgentStorage(() => Promise.resolve(testDatabase()));
+    const conversationId = 'queue-while-busy';
+    await storage.appendLocalEvent({
+      conversationId,
+      kind: 'metadataPatch',
+      eventId: 'busy-meta',
+      originNodeId: 'phone-peer',
+      timestamp: 1,
+      patch: { definitionId: 'memeloop:general-assistant', isUserInitiated: true },
+    });
+    let release!: () => void;
+    let firstStarted!: () => void;
+    let queued!: () => void;
+    const blocked = new Promise<void>(resolve => {
+      release = resolve;
+    });
+    const started = new Promise<void>(resolve => {
+      firstStarted = resolve;
+    });
+    const admitted = new Promise<void>(resolve => {
+      queued = resolve;
+    });
+    const requests: PortableLlmRequest[] = [];
+    const provider: ILLMProvider = {
+      name: 'offline-queue',
+      async *chat(request) {
+        requests.push(request);
+        if (requests.length === 1) {
+          firstStarted();
+          await blocked;
+        }
+        yield { type: 'text-delta', id: 'answer', text: 'finished' };
+        yield { type: 'finish', finishReason: 'stop' };
+      },
+    };
+    let sequence = 0;
+    const service = new MobileAgentLoopService(provider, 'phone-peer', storage, namespace => `${namespace}:queue-${++sequence}`);
+    const adapter = new MobileRemoteExecutionAdapter({
+      createId: () => `queue-${++sequence}`,
+      localPeerId: 'phone-peer',
+      storage,
+      getLocalLoopService: () => Promise.resolve(service),
+      getActiveLocalLoopService: () => service,
+      createRemoteClient: jest.fn(),
+      syncConversation: jest.fn(),
+    });
+    adapter.switchTarget(conversationId, { kind: 'local' });
+    try {
+      const first = adapter.execute(conversationId, 'first');
+      await Promise.race([started, first]);
+      const second = adapter.execute(conversationId, 'second', undefined, undefined, undefined, 'queue', queued);
+      await Promise.race([admitted, second]);
+      expect(requests).toHaveLength(1);
+      expect(await storage.listActive()).toHaveLength(2);
+      await adapter.cancel(conversationId);
+      release();
+      await Promise.all([first, second]);
+      expect(requests).toHaveLength(2);
+      expect(JSON.stringify(requests[1].messages)).toContain('second');
+      expect(await storage.listActive()).toEqual([]);
+    } finally {
+      release();
       await adapter.dispose();
       await service.shutdown();
     }

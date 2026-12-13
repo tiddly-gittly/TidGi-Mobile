@@ -2,10 +2,19 @@ import type { AgentDeviceRpcClient } from 'memeloop/mobile';
 import React from 'react';
 import { AppState } from 'react-native';
 jest.mock('react-native', () => ({ AppState: { currentState: 'active', addEventListener: jest.fn(() => ({ remove: jest.fn() })) } }));
-import type { MobileAgentLoopService } from '../../../services/AgentLoopService';
 import { mobileAgentStorage } from '../../../services/AgentStorageService';
-import { useLocalGoalAvailability } from '../useLocalGoalAvailability';
-jest.mock('../../../services/AgentStorageService', () => ({ mobileAgentStorage: { observeConversation: jest.fn(() => jest.fn()) } }));
+import { useWorkflowAvailability } from '../useLocalGoalAvailability';
+const mockPreferences = { 'builtin:agent-tool-loop/default': { defaultSendMode: 'compactFirst' } };
+jest.mock('../../../store/config', () => ({
+  useConfigStore: (selector: (state: { workflowSettings: typeof mockPreferences }) => unknown) => selector({ workflowSettings: mockPreferences }),
+}));
+jest.mock('../../../services/AgentStorageService', () => ({
+  mobileAgentStorage: {
+    observeConversation: jest.fn(() => jest.fn()),
+    getConversationMeta: async () => ({ definitionId: await mockSupportsGoal() ? 'memeloop:general-assistant' : 'unknown' }),
+    getAgentDefinition: () => Promise.resolve(null),
+  },
+}));
 interface TestRenderer {
   update(element: React.ReactElement): void;
   unmount(): void;
@@ -16,25 +25,28 @@ const { create, act } = jest.requireActual<{
 }>(require.resolve('react-test-renderer', { paths: [require.resolve('jest-expo/package.json')] }));
 let available = false;
 let view: { update(element: React.ReactElement): void; unmount(): void } | undefined;
-const supportsGoal = jest.fn(() => Promise.resolve(true));
-const getLoopService = jest.fn(() => Promise.resolve({ supportsGoal } as unknown as MobileAgentLoopService));
+const mockSupportsGoal = jest.fn(() => Promise.resolve(true));
+const supportsGoal = mockSupportsGoal;
+let workflow: ReturnType<typeof useWorkflowAvailability>;
 const remoteQuery = jest.fn<Promise<{ goal: boolean } | undefined>, [{ conversationId: string }]>(() => Promise.resolve(undefined));
 const remoteClient: Pick<AgentDeviceRpcClient, 'getConversationWorkflowCapabilities'> = { getConversationWorkflowCapabilities: remoteQuery };
-function Harness({ id = 'chat', remote = false, refreshKey = false, focused = true }: { id?: string; remote?: boolean; refreshKey?: boolean; focused?: boolean }) {
-  available = useLocalGoalAvailability({
+function Harness(
+  { id = 'chat', remote = false, refreshKey = false, focused = true, fresh = false }: { id?: string; remote?: boolean; refreshKey?: boolean; focused?: boolean; fresh?: boolean },
+) {
+  workflow = useWorkflowAvailability({
     conversationId: id,
-    definitionId: 'workflow',
+    definitionId: fresh ? undefined : 'workflow',
     remoteClient: remote ? remoteClient : undefined,
     focused,
     refreshKey,
-    getLoopService,
   });
+  available = workflow.goal;
   return null;
 }
 async function flush(action: () => void) {
   await act(async () => {
     action();
-    for (let index = 0; index < 12; index++) await Promise.resolve();
+    for (let index = 0; index < 48; index++) await Promise.resolve();
   });
 }
 beforeEach(() => {
@@ -45,6 +57,15 @@ beforeEach(() => {
 });
 afterEach(async () => {
   await flush(() => view?.unmount());
+});
+it('loads send modes for a fresh local draft without a configured provider or a session agent snapshot', async () => {
+  await flush(() => {
+    view = create(<Harness fresh />);
+  });
+  expect(workflow.sendModes?.map(mode => mode.id)).toEqual(['supplement', 'queue', 'interrupt', 'compactFirst']);
+  expect(workflow.sendModes?.find(mode => mode.whenIdle === 'distinct')?.id).toBe('compactFirst');
+  expect(workflow.defaultSendMode).toBe('compactFirst');
+  expect(remoteQuery).not.toHaveBeenCalled();
 });
 it('updates local availability from current MJS support and hides on query failure', async () => {
   await flush(() => {
@@ -70,7 +91,7 @@ it('preserves legacy remote availability without querying a local workflow', asy
     view = create(<Harness remote />);
   });
   expect(available).toBe(true);
-  expect(getLoopService).not.toHaveBeenCalled();
+  expect(supportsGoal).not.toHaveBeenCalled();
 });
 it('follows remote capability changes on menu opening and focus and hides on transport errors', async () => {
   remoteQuery.mockResolvedValue({ goal: false });
@@ -92,7 +113,7 @@ it('follows remote capability changes on menu opening and focus and hides on tra
     view!.update(<Harness remote />);
   });
   expect(available).toBe(false);
-  expect(getLoopService).not.toHaveBeenCalled();
+  expect(supportsGoal).not.toHaveBeenCalled();
 });
 it('coalesces changes during a slow query and publishes only the fresh result', async () => {
   let finishStale!: (value: { goal: boolean }) => void;

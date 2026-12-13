@@ -106,11 +106,13 @@ it('saves human fields through both screens and uses the default model after rem
   });
   await change('AISettings.ModelName', 'Reasoning model');
   await change('AISettings.ProviderModelName', 'vendor/reasoning-v9');
+  await change('Workflow.Limit_context', '258000');
   await act(async () => {
     await Promise.resolve();
     view.root.findByType('SegmentedButtons').props.onValueChange('responses');
   });
   await press('AISettings.SaveModel');
+  expect((await loadAISettings()).providers[0].models[0].limit).toEqual({ context: 258000 });
   expect(await loadExternalAPIConfig()).toMatchObject({ providerId: 'provider-1', modelId: 'model-2', wireModelId: 'vendor/reasoning-v9', apiMode: 'responses' });
   await act(async () => {
     await Promise.resolve();
@@ -119,7 +121,13 @@ it('saves human fields through both screens and uses the default model after rem
   });
   const defaultSelector = view.root.findAllByType('AISettingsSelect').find(item => item.props.label === 'AISettings.DefaultModel')!;
   expect(defaultSelector.props.options.find(item => item.value === defaultSelector.props.value)?.label).toContain('Reasoning model');
-  expect(view.root.findAllByType('TextInput').map((item: { props: { label: string } }) => item.props.label)).toEqual(['AISettings.ModelName', 'AISettings.ProviderModelName']);
+  expect(view.root.findAllByType('TextInput').map((item: { props: { label: string } }) => item.props.label)).toEqual([
+    'AISettings.ModelName',
+    'AISettings.ProviderModelName',
+    'Workflow.Limit_context',
+    'Workflow.Limit_input',
+    'Workflow.Limit_output',
+  ]);
   await act(async () => {
     await Promise.resolve();
     view.unmount();

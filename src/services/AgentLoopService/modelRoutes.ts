@@ -31,7 +31,8 @@ export function createMobileModelRegistry(bindings: readonly MobileModelBinding[
     if (binding.provider.name && binding.provider.name !== binding.route.providerId) throw new Error('mobile_agent_provider_route_mismatch');
     const models = providers.get(binding.route.providerId) ?? [];
     if (models.some(model => model.route.modelId === binding.route.modelId)) throw new Error('mobile_agent_duplicate_model_route');
-    models.push(binding);
+    const limits = resolveMobileCatalogModel(binding.route.providerId, binding.route.wireModelId, binding.catalogProviderId, catalog)?.limit;
+    models.push(limits ? { ...binding, route: { ...binding.route, limit: { ...limits, ...binding.route.limit } } } : binding);
     providers.set(binding.route.providerId, models);
   }
   const configs = new Map([...providers].map(([providerId, models]) => [providerId, {

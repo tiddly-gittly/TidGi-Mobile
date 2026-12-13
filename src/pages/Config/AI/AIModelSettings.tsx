@@ -21,6 +21,7 @@ export function AIModelSettings() {
   const [name, setName] = useState('');
   const [wireModelId, setWireModelId] = useState('');
   const [apiMode, setAPIMode] = useState<AIModel['apiMode']>('chat-completions');
+  const [limits, setLimits] = useState({ context: '', input: '', output: '' });
   const focusApplied = useRef(false);
   const provider = settings.providers.find(item => item.id === providerId);
   useEffect(() => {
@@ -38,6 +39,11 @@ export function AIModelSettings() {
     setName(model?.name ?? '');
     setWireModelId(model?.wireModelId ?? '');
     setAPIMode(model?.apiMode ?? 'chat-completions');
+    setLimits({
+      context: model?.limit?.context?.toString() ?? '',
+      input: model?.limit?.input?.toString() ?? '',
+      output: model?.limit?.output?.toString() ?? '',
+    });
   }, [id, provider]);
   return (
     <View style={styles.container}>
@@ -144,12 +150,25 @@ export function AIModelSettings() {
               { value: 'responses', label: t('ExternalAPI.ApiModeResponses'), disabled: busy },
             ]}
           />
+          {(['context', 'input', 'output'] as const).map(key => (
+            <TextInput
+              key={key}
+              label={t(`Workflow.Limit_${key}`)}
+              value={limits[key]}
+              onChangeText={text => {
+                setLimits(previous => ({ ...previous, [key]: text }));
+              }}
+              keyboardType='number-pad'
+              disabled={busy}
+            />
+          ))}
           <Button
             mode='contained'
             loading={busy}
             disabled={busy}
             onPress={() => {
-              void run(() => saveAIModel(providerId, { id, name, wireModelId, apiMode })).then(value => {
+              const limit = Object.fromEntries(Object.entries(limits).filter(([, text]) => text.trim()).map(([key, text]) => [key, Number(text)]));
+              void run(() => saveAIModel(providerId, { id, name, wireModelId, apiMode, limit })).then(value => {
                 const saved = value?.providers.find(item => item.id === providerId);
                 if (saved) setId(id ?? saved.models[saved.models.length - 1].id);
               });

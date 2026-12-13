@@ -134,6 +134,7 @@ export interface AIModel {
   name: string;
   wireModelId: string;
   apiMode: ExternalAPIConfig['apiMode'];
+  limit?: { context?: number; input?: number; output?: number };
 }
 export interface AIProvider {
   id: string;
@@ -186,7 +187,19 @@ function normalizeAISettings(settings: AISettings): AISettings {
         const route = normalizeModelRoute({ modelId: model.id, wireModelId: model.wireModelId, apiMode: model.apiMode });
         if (modelIds.has(route.modelId)) throw new Error('external_api_invalid_identifier');
         modelIds.add(route.modelId);
-        return { id: route.modelId, name: humanName(model.name), wireModelId: route.wireModelId, apiMode: route.apiMode };
+        const limit = Object.fromEntries((['context', 'input', 'output'] as const).flatMap(key => {
+          const value = model.limit?.[key];
+          if (value === undefined) return [];
+          if (!Number.isSafeInteger(value) || value < 1) throw new Error('external_api_invalid_model_limit');
+          return [[key, value]];
+        }));
+        return {
+          id: route.modelId,
+          name: humanName(model.name),
+          wireModelId: route.wireModelId,
+          apiMode: route.apiMode,
+          ...(Object.keys(limit).length ? { limit } : {}),
+        };
       }),
     };
   });
