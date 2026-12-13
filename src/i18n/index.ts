@@ -35,8 +35,9 @@ void i18n.use(initReactI18next).init({
   // getState() only have value when it is in dev mode hot reload, will return default value on production, use `subscribe` as below to fix this.
   lng: useConfigStore.getState().preferredLanguage ?? detectedLanguage ?? defaultLanguage,
 });
-// incase store is not loaded from asyncStorage at this time, we need to subscribe to the store to get the latest value
-useConfigStore.subscribe((state) => {
+// Hydration and language selection can both change the preferred language.
+useConfigStore.subscribe((state, previous) => {
+  if (state.preferredLanguage === previous.preferredLanguage) return;
   void i18n.changeLanguage(state.preferredLanguage ?? detectedLanguage ?? defaultLanguage);
 });
 

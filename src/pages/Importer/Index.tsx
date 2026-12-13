@@ -21,6 +21,7 @@ import { IHtmlWorkspace, IWikiWorkspace, useWorkspaceStore } from '../../store/w
 import { GitQRData, ImportQRData, isHtmlQRData, isImportQRData, parseImportQRCode } from '../../utils/importQRCode';
 import { isWikiWorkspace } from '../../utils/workspaceRelations';
 import { ImporterServerConfigs } from './components/ImporterServerConfigs';
+import { PairedWorkspaceDirectory, type RemoteWorkspaceSource } from './components/PairedWorkspaceDirectory';
 
 const importerLogger = logFor('importer');
 
@@ -190,6 +191,7 @@ export const Importer: FC<StackScreenProps<RootStackParameterList, 'Importer'>> 
   });
   const [wikiName, setWikiName] = useState('');
   const [qrData, setQrData] = useState<ImportQRData | undefined>();
+  const [selectedRemoteSource, setSelectedRemoteSource] = useState<RemoteWorkspaceSource>();
   const [createdHtmlWorkspace, setCreatedHtmlWorkspace] = useState<IHtmlWorkspace | undefined>();
   const [manualEdit, setManualEdit] = useState(false);
   const [showSavedServers, setShowSavedServers] = useState(false);
@@ -239,7 +241,8 @@ export const Importer: FC<StackScreenProps<RootStackParameterList, 'Importer'>> 
     };
   }, [allServers]);
 
-  const fillFromQRCodeData = useCallback((qr: ImportQRData) => {
+  const fillFromQRCodeData = useCallback((qr: ImportQRData, source?: RemoteWorkspaceSource) => {
+    setSelectedRemoteSource(source);
     setQrData(previous => {
       if (
         previous !== undefined &&
@@ -451,7 +454,7 @@ export const Importer: FC<StackScreenProps<RootStackParameterList, 'Importer'>> 
         const newServer = addServer({ uri: wikiUrl.origin, name: wikiName, useStandardGitProtocol });
 
         if (isHtmlQRData(qrData)) {
-          const workspace = await importHtmlWorkspace(qrData, wikiName, newServer.id);
+          const workspace = await importHtmlWorkspace({ ...qrData, remoteSource: selectedRemoteSource }, wikiName, newServer.id);
           setCreatedHtmlWorkspace(workspace);
         } else if (qrData) {
           // Collect batch items
@@ -459,7 +462,7 @@ export const Importer: FC<StackScreenProps<RootStackParameterList, 'Importer'>> 
 
           // 1. Add main wiki
           batchItems.push({
-            qrData: qrData,
+            qrData: { ...qrData, remoteSource: selectedRemoteSource },
             wikiName: wikiName,
             serverID: newServer.id,
             useExternalStorage,
@@ -474,6 +477,7 @@ export const Importer: FC<StackScreenProps<RootStackParameterList, 'Importer'>> 
                   qrData: {
                     ...qrData,
                     workspaceId: sub.id,
+                    remoteSource: selectedRemoteSource ? { peerId: selectedRemoteSource.peerId, workspaceId: sub.id } : undefined,
                     workspaceName: sub.name,
                     isSubWiki: true,
                     mainWikiID: sub.mainWikiID ?? qrData.workspaceId,
@@ -491,7 +495,7 @@ export const Importer: FC<StackScreenProps<RootStackParameterList, 'Importer'>> 
             await batchImportWikis(batchItems);
           } else {
             // Single import (fallback to original behavior for better UX if used alone)
-            await importWiki(qrData, wikiName, newServer.id, useExternalStorage, useStandardGitProtocol);
+            await importWiki({ ...qrData, remoteSource: selectedRemoteSource }, wikiName, newServer.id, useExternalStorage, useStandardGitProtocol);
           }
         } else {
           // No valid QR data - cannot use Git sync
@@ -499,10 +503,10 @@ export const Importer: FC<StackScreenProps<RootStackParameterList, 'Importer'>> 
           return;
         }
       } else if (isHtmlQRData(qrData)) {
-        const workspace = await importHtmlWorkspace(qrData, wikiName, '');
+        const workspace = await importHtmlWorkspace({ ...qrData, remoteSource: selectedRemoteSource }, wikiName, '');
         setCreatedHtmlWorkspace(workspace);
       } else if (qrData) {
-        await importWiki(qrData, wikiName, '', useExternalStorage, useStandardGitProtocol);
+        await importWiki({ ...qrData, remoteSource: selectedRemoteSource }, wikiName, '', useExternalStorage, useStandardGitProtocol);
       } else {
         Alert.alert(t('Import.ServerRequired'));
         return;
@@ -514,7 +518,20 @@ export const Importer: FC<StackScreenProps<RootStackParameterList, 'Importer'>> 
       setWikiUrl(undefined);
       setQrData(undefined);
     }
-  }, [addAsServer, addServer, importWiki, batchImportWikis, wikiName, wikiUrl?.origin, qrData, selectedSubWikiIds, useExternalStorage, useStandardGitProtocol, t]);
+  }, [
+    addAsServer,
+    addServer,
+    importWiki,
+    batchImportWikis,
+    wikiName,
+    wikiUrl?.origin,
+    qrData,
+    selectedRemoteSource,
+    selectedSubWikiIds,
+    useExternalStorage,
+    useStandardGitProtocol,
+    t,
+  ]);
 
   useEffect(() => {
     if (route.params.autoStartImport !== true) return;
@@ -576,7 +593,29 @@ export const Importer: FC<StackScreenProps<RootStackParameterList, 'Importer'>> 
   return (
     <Container testID='importer-screen' keyboardShouldPersistTaps='handled'>
       {/* Hide server config if is importing from template, for simplicity for new users. */}
-      {!isLocalTemplate && autoStartImport !== true && importStatus === 'idle' && serverConfigs}
+      {!isLocalTemplate && autoStartImport !== true && importStatus === 'idle' && (
+        <>
+          <PairedWorkspaceDirectory
+            disabled={isLoadingServerInfo || qrScannerOpen}
+            onOpenPairing={() => {
+              navigation.navigate('ConfigDetail', { page: 'device-network' });
+            }}
+            onSelect={(data, source) => {
+              setUseStandardGitProtocol(false);
+              setQrScannerOpen(false);
+              fillFromQRCodeData(data, source);
+            }}
+            onSelectionInvalidated={() => {
+              if (selectedRemoteSource) {
+                setSelectedRemoteSource(undefined);
+                setQrData(undefined);
+                setWikiUrl(undefined);
+              }
+            }}
+          />
+          {serverConfigs}
+        </>
+      )}
       {!isLocalTemplate && importStatus === 'idle' && !qrScannerOpen && qrData && createdHtmlWorkspace === undefined && (
         <>
           <WorkspaceNameInput

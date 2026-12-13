@@ -1,4 +1,5 @@
 import { ConfigState } from '../../../store/config';
+import type { ConfigDetailPage } from '../detailPages';
 
 export interface BaseItemSchema {
   key: string;
@@ -52,6 +53,7 @@ export interface CustomItemSchema extends BaseItemSchema {
 }
 
 export type PreferenceItemSchema =
+  | (BaseItemSchema & { type: 'page'; key: ConfigDetailPage; icon: string })
   | ToggleItemSchema
   | SegmentedItemSchema
   | TextInputItemSchema

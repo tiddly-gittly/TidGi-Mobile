@@ -32,6 +32,7 @@ export type MobileAgentDeviceRpcClient = Pick<
   | 'deleteTurn'
   | 'getRunStatus'
   | 'retryTurn'
+  | 'continueConversation'
   | 'runTurn'
   | 'uploadAttachmentChunk'
 >;
@@ -190,6 +191,25 @@ export class MobileRemoteExecutionAdapter {
         }, callOptions.signal);
         return { runId: accepted.runId };
       },
+      continueLocal: async (request, callOptions) => {
+        const result = await (await options.getLocalLoopService()).continueConversation(
+          request.provenance.conversationId,
+          request.provenance.requestId,
+          callOptions.signal,
+        );
+        if (result.error) throw result.error;
+        return { runId: result.runId };
+      },
+      continueRemote: async (request, callOptions) => {
+        if (request.target.kind !== 'remote') throw new Error('mobile_remote_target_required');
+        const client = options.createRemoteClient(request.target.peerId);
+        const accepted = await client.continueConversation({
+          conversationId: request.provenance.conversationId,
+          requestId: request.provenance.requestId,
+        }, { signal: callOptions.signal });
+        await this.trackRemoteRun({ client, conversationId: request.provenance.conversationId, peerId: request.target.peerId, runId: accepted.runId }, callOptions.signal);
+        return { runId: accepted.runId };
+      },
       retryLocal: async (request, callOptions) => {
         const result = await (await options.getLocalLoopService()).retryMessage(request.provenance.conversationId, {
           newTurnId: request.provenance.turnId,
@@ -344,6 +364,25 @@ export class MobileRemoteExecutionAdapter {
       }),
       message: request.text,
     });
+  }
+
+  public async continueConversation(conversationId: string, requestId: string, signal?: AbortSignal): Promise<void> {
+    const { generation } = this.coordinator.getSnapshot(conversationId);
+    const definitionId = await this.definitionId(conversationId, signal);
+    this.currentTarget(conversationId, generation);
+    const page = await this.options.storage.getMessagePage(conversationId, { limit: 1, direction: 'backward', maxBytes: 256 * 1024 });
+    signal?.throwIfAborted();
+    const target = this.currentTarget(conversationId, generation);
+    if (page.reset || !page.items.length) throw new Error('conversation_continue_unavailable');
+    await this.coordinator.continueConversation({
+      target,
+      provenance: this.coordinator.prepareProvenance({
+        conversationId,
+        definitionId,
+        requestId,
+        turnId: page.items[0].turnId,
+      }),
+    }, { signal });
   }
 
   public async retry(

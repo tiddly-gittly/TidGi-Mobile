@@ -4,48 +4,46 @@ import { createFetchLLMProvider } from 'memeloop/mobile/providers';
 
 import { mobileAgentStorage } from '../AgentStorageService';
 import { deviceNetworkService } from '../DeviceNetworkService';
-import { loadExternalAPIConfig } from '../ExternalAPIService/config';
+import { loadAISettings, loadExternalAPIConfig } from '../ExternalAPIService/config';
+import { loadCachedModelCatalog } from '../ModelCatalogService';
 import { createSecureDurableId } from '../SecureIdService';
 import { getMobileAgentLoopService, MobileAgentLoopService } from './index';
+import { createMobileModelRegistry } from './modelRoutes';
 
 /** Shared entry for foreground chat and persisted local goal recovery. */
 export async function getConfiguredMobileAgentLoopService(): Promise<MobileAgentLoopService> {
   const identity = await deviceNetworkService.getLocalIdentity();
-  const connection = await loadExternalAPIConfig();
-  if (!connection) {
+  const settings = await loadAISettings();
+  const selection = settings.defaultModel;
+  const bindings = settings.providers.flatMap(account => {
+    const openai = createOpenAI({ baseURL: account.baseURL, apiKey: account.apiKey });
+    return account.models.map(model => ({
+      catalogProviderId: account.catalogProviderId,
+      route: { providerId: account.id, modelId: model.id, wireModelId: model.wireModelId, apiMode: model.apiMode },
+      provider: createFetchLLMProvider({
+        name: account.id,
+        modelId: model.id,
+        apiMode: model.apiMode,
+        createModel: requestedModelId => {
+          const modelId = requestedModelId ?? model.wireModelId;
+          return model.apiMode === 'responses' ? openai.responses(modelId) : openai.chat(modelId);
+        },
+      }),
+    }));
+  });
+  const registry = createMobileModelRegistry(bindings, await loadCachedModelCatalog());
+  const selected = selection && bindings.find(binding => binding.route.providerId === selection.providerId && binding.route.modelId === selection.modelId);
+  if (!selected) {
     throw new AgentRunFailure(createMissingProviderSettingAgentRunError({
-      providerId: 'selected',
-      field: 'apiKey',
+      providerId: selection?.providerId ?? (settings.providers.length ? settings.providers[0].id : 'selected'),
+      field: settings.providers.length ? 'model' : 'apiKey',
     }));
   }
-  const openai = createOpenAI({ baseURL: connection.baseURL, apiKey: connection.apiKey });
-  const provider = createFetchLLMProvider({
-    name: connection.providerId,
-    modelId: connection.modelId,
-    apiMode: connection.apiMode,
-    createModel: requestedModelId => {
-      const modelId = requestedModelId ?? connection.wireModelId;
-      return connection.apiMode === 'responses' ? openai.responses(modelId) : openai.chat(modelId);
-    },
-  });
-  const configurationIdentity = JSON.stringify([
-    identity.peerId,
-    connection.providerId,
-    connection.modelId,
-    connection.wireModelId,
-    connection.apiMode,
-    connection.baseURL,
-    connection.apiKey,
-  ]);
+  // Every route participates: an old conversation may use a non-default account.
+  const configurationIdentity = JSON.stringify([identity.peerId, settings]);
   return getMobileAgentLoopService(
     configurationIdentity,
-    () =>
-      new MobileAgentLoopService(provider, identity.peerId, mobileAgentStorage, createSecureDurableId, {
-        apiMode: connection.apiMode,
-        modelId: connection.modelId,
-        wireModelId: connection.wireModelId,
-        providerId: connection.providerId,
-      }),
+    () => new MobileAgentLoopService(selected.provider, identity.peerId, mobileAgentStorage, createSecureDurableId, selected.route, registry),
   );
 }
 

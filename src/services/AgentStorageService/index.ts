@@ -1,7 +1,9 @@
+import type { MessageDetailPageRequest } from 'memeloop/mobile';
 import { MobileAttachmentReader } from './attachmentReader';
 import { MobileAttachmentSync } from './attachmentSync';
 import { MobileAttachmentUploads } from './attachmentUploads';
 import { MobileConversationEditingStore } from './conversationEditingStore';
+import { MobileConversationInboxStore } from './conversationInboxStore';
 import { MobileConversationObservers } from './conversationObservers';
 import { MobileConversationQueries } from './conversationQueries';
 import { MobileEventMutations } from './eventMutations';
@@ -14,7 +16,6 @@ import { MobileMessageWindow } from './messageWindow';
 import { MobileRunStore } from './runStore';
 import { MobileTimelineProjection } from './timelineProjection';
 import { MobileTimelineQueries } from './timelineQueries';
-import { MobileTodoStore } from './todoStore';
 
 import {
   type AgentConversationTurnDetailRequest,
@@ -58,8 +59,6 @@ import {
   type MessageVersionFrontierPage,
   type PersistAttachmentUploadChunkInput,
   type RetainedCompactionControlPage,
-  type TodoItem,
-  type TodoStateStore,
   type UploadAttachmentChunkResponse,
 } from 'memeloop';
 import { type ConversationBranchState, type ConversationDraftWrite, type ConversationEditSource, type ConversationForkRequest, type PendingLocalChatMessage } from 'memeloop';
@@ -85,12 +84,9 @@ import type { LocalChatMessageDraft } from './storageShared';
 import { defaultDatabaseFactory, parseJson } from './storageShared';
 
 /** SQLite storage for indexed conversation events, messages, attachments, and execution state. */
-export class MobileAgentStorage implements FullAgentStorage, AtomicAgentRetryStore, AttachmentUploadStore, TodoStateStore {
+export class MobileAgentStorage implements FullAgentStorage, AtomicAgentRetryStore, AttachmentUploadStore {
   private readonly conversationObservers = new MobileConversationObservers(() => this.mutationQueue);
-  private readonly todoStore = new MobileTodoStore({
-    enqueueMutation: (operation) => this.enqueueMutation(operation),
-    database: () => this.database(),
-  });
+  public readonly inbox = new MobileConversationInboxStore(() => this.database(), work => this.enqueueMutation(work));
   private readonly timelineProjection = new MobileTimelineProjection();
   private readonly eventProjection = new MobileEventProjection({
     projectTimelineTombstone: (database, conversationId, turnId, checkpointBatch) =>
@@ -210,6 +206,15 @@ export class MobileAgentStorage implements FullAgentStorage, AtomicAgentRetrySto
   private readonly idFactory: DurableIdFactory;
   private databasePromise?: Promise<AgentSqlDatabase>;
   private mutationQueue = Promise.resolve();
+  private directoryMutationVersion = 0;
+  private readonly directoryListeners = new Set<() => void>();
+
+  public observeConversationDirectory(listener: () => void): () => void {
+    this.directoryListeners.add(listener);
+    return () => {
+      this.directoryListeners.delete(listener);
+    };
+  }
 
   constructor(
     databaseFactory: AgentSqlDatabaseFactory = defaultDatabaseFactory,
@@ -219,6 +224,17 @@ export class MobileAgentStorage implements FullAgentStorage, AtomicAgentRetrySto
     this.databaseFactory = databaseFactory;
     this.idFactory = idFactory;
     this.attachmentFiles = attachmentFiles;
+  }
+
+  private readonly attachmentListeners = new Set<(contentHash: string) => void>();
+  public observeAttachmentArrival(listener: (contentHash: string) => void): () => void {
+    this.attachmentListeners.add(listener);
+    return () => {
+      this.attachmentListeners.delete(listener);
+    };
+  }
+  private publishAttachmentArrival(contentHash: string): void {
+    for (const listener of this.attachmentListeners) listener(contentHash);
   }
 
   public observeConversation(conversationId: string, listener: (update: AgentConversationUpdate) => void): () => void {
@@ -245,6 +261,16 @@ export class MobileAgentStorage implements FullAgentStorage, AtomicAgentRetrySto
   /** Read branch identity from canonical user events, including synchronized events. */
   public async getConversationBranches(conversationId: string, messageIds: readonly string[]): Promise<ConversationBranchState[]> {
     return this.conversationEditingStore.getConversationBranches(conversationId, messageIds);
+  }
+
+  public async searchMentionableConversations(query: string, limit: number) {
+    if (typeof query !== 'string' || query.length > 120 || !Number.isInteger(limit) || limit < 1 || limit > 20) throw new Error('conversation_inbox_invalid_search');
+    const database = await this.database();
+    const rows = await database.getAllAsync<{ conversationId: string; title: string }>(
+      "SELECT conversationId, coalesce(json_extract(metadataJson, '$.title'), conversationId) AS title FROM conversations WHERE instr(lower(coalesce(json_extract(metadataJson, '$.title'), conversationId)), lower(?)) > 0 ORDER BY lastMessageTimestamp DESC, conversationId LIMIT ?",
+      [query, limit],
+    );
+    return rows;
   }
 
   public async listConversationsPage(
@@ -317,6 +343,10 @@ export class MobileAgentStorage implements FullAgentStorage, AtomicAgentRetrySto
     callOptions: ConversationReadCallOptions = {},
   ): Promise<{ messageId: string; timestamp: number; lamportClock: number; originNodeId: string } | null> {
     return this.messageDetails.getMessageIdentity(conversationId, messageId, callOptions);
+  }
+
+  public async readMessageDetailPage(request: MessageDetailPageRequest, callOptions: ConversationReadCallOptions = {}) {
+    return this.messageDetails.readMessageDetailPage(request, callOptions);
   }
 
   public async readMessageDetailRange(
@@ -393,6 +423,7 @@ export class MobileAgentStorage implements FullAgentStorage, AtomicAgentRetrySto
           DELETE FROM conversation_timeline_v2_checkpoints;
           DELETE FROM conversation_timeline_v2_entries;
           DELETE FROM conversation_timeline_v2_states;
+          DELETE FROM message_display_details;
           DELETE FROM messages;
           DELETE FROM conversation_events;
           DELETE FROM conversations;
@@ -538,7 +569,8 @@ export class MobileAgentStorage implements FullAgentStorage, AtomicAgentRetrySto
     contentHash: string,
     options: { signal?: AbortSignal } = {},
   ): Promise<void> {
-    return this.attachmentSync.commitStagedAttachment(contentHash, options);
+    await this.attachmentSync.commitStagedAttachment(contentHash, options);
+    this.publishAttachmentArrival(contentHash);
   }
 
   public async verifyAttachment(
@@ -579,13 +611,6 @@ export class MobileAgentStorage implements FullAgentStorage, AtomicAgentRetrySto
     options: ConversationReadCallOptions = {},
   ): Promise<boolean> {
     return this.attachmentReader.conversationReferencesAttachment(conversationId, contentHash, options);
-  }
-
-  public async transact<Result>(
-    conversationId: string,
-    operation: (todos: Map<string, TodoItem>) => Result | Promise<Result>,
-  ): Promise<Result> {
-    return this.todoStore.transact(conversationId, operation);
   }
 
   public async getAgentDefinition(id: string): Promise<AgentDefinition | null> {
@@ -659,6 +684,10 @@ export class MobileAgentStorage implements FullAgentStorage, AtomicAgentRetrySto
     return this.runStore.releaseExecution(lease);
   }
 
+  public hasActiveConversationRun(conversationId: string): Promise<boolean> {
+    return this.runStore.hasActiveConversationRun(conversationId);
+  }
+
   public async listActive(): Promise<AgentRunRecord[]> {
     return this.runStore.listActive();
   }
@@ -669,6 +698,7 @@ export class MobileAgentStorage implements FullAgentStorage, AtomicAgentRetrySto
 
   private async bumpConversationListRevision(database: AgentSqlDatabase): Promise<void> {
     await database.runAsync('UPDATE conversation_list_v2_state SET revision = revision + 1 WHERE id = 1');
+    this.directoryMutationVersion += 1;
   }
 
   private invalidationReason(
@@ -692,16 +722,26 @@ export class MobileAgentStorage implements FullAgentStorage, AtomicAgentRetrySto
     return await this.databasePromise;
   }
 
-  private assertMobileTodoItem(itemId: string, item: TodoItem): void {
-    this.todoStore.assertMobileTodoItem(itemId, item);
-  }
-
   private async readSnapshot(database: AgentSqlDatabase, reader: () => Promise<void>): Promise<void> {
     await this.enqueueMutation(() => database.withTransactionAsync(reader));
   }
 
   private async enqueueMutation<Result>(operation: () => Promise<Result>): Promise<Result> {
-    const queued = this.mutationQueue.then(operation);
+    const queued = this.mutationQueue.then(async () => {
+      const previousVersion = this.directoryMutationVersion;
+      const result = await operation();
+      // Publish only after the queued transaction commits.
+      if (previousVersion !== this.directoryMutationVersion) {
+        for (const listener of this.directoryListeners) {
+          try {
+            listener();
+          } catch (error) {
+            console.error('[AgentStorageService] Directory observer failed', error);
+          }
+        }
+      }
+      return result;
+    });
     this.mutationQueue = queued.then(() => undefined, () => undefined);
     return queued;
   }

@@ -2,6 +2,7 @@ import React, { Component, RefObject } from 'react';
 import { Text } from 'react-native-paper';
 import { WebView, WebViewMessageEvent } from 'react-native-webview';
 import { FAKE_USER_AGENT } from '../../constants/webview';
+import { openConversationEntryUrl } from '../../services/ConversationEntryService/navigation';
 
 interface CustomWebViewProps {
   androidHardwareAcceleration: boolean | undefined;
@@ -44,6 +45,7 @@ export class CustomWebView extends Component<CustomWebViewProps> {
         key={reloadingKey}
         style={{ backgroundColor }}
         originWhitelist={['*']}
+        onShouldStartLoadWithRequest={request => !openConversationEntryUrl(request.url)}
         mediaPlaybackRequiresUserAction={false}
         allowsInlineMediaPlayback
         javaScriptCanOpenWindowsAutomatically

@@ -1,0 +1,262 @@
+import React from 'react';
+import { DeviceNetworkSettings } from '../DeviceNetworkSettings';
+jest.mock('../ConversationDefaultSettings', () => ({ ConversationDefaultSettings: () => null }));
+
+const mockRequestInvite = jest.fn(() => Promise.resolve());
+const mockRequestLocal = jest.fn(() => Promise.resolve());
+const mockConnectAddress = jest.fn(() => Promise.resolve());
+const mockAccept = jest.fn(() => Promise.resolve());
+const mockRefresh = jest.fn(() => Promise.resolve());
+const mockScan = jest.fn();
+let mockFocus: { field?: string } = {};
+let mockNetwork: Record<string, unknown>;
+let mockScanHandler: (data: string) => void;
+jest.mock('react-native', () => ({
+  Alert: { alert: jest.fn() },
+  Linking: { openSettings: jest.fn() },
+  StyleSheet: { create: (value: unknown) => value },
+  View: 'View',
+}));
+jest.mock('react-native-paper', () => ({
+  ActivityIndicator: 'ActivityIndicator',
+  Button: 'Button',
+  Chip: 'Chip',
+  Divider: 'Divider',
+  SegmentedButtons: 'SegmentedButtons',
+  Text: 'Text',
+  TextInput: 'TextInput',
+  useTheme: () => ({ colors: { error: 'red' } }),
+}));
+jest.mock('react-native-qrcode-svg', () => 'QRCode');
+jest.mock('expo-camera', () => ({ CameraView: 'CameraView' }));
+jest.mock('expo-clipboard', () => ({ setStringAsync: jest.fn() }));
+jest.mock('react-i18next', () => ({ useTranslation: () => ({ t: (key: string) => key }) }));
+jest.mock('../../../../hooks/useQRCodeScanner', () => ({
+  useQRCodeScanner: ({ onRawScan }: { onRawScan: (data: string) => void }) => {
+    mockScanHandler = onRawScan;
+    return { qrScannerOpen: false, hasPermission: true, toggleScanner: mockScan, setQrScannerOpen: jest.fn(), handleBarcodeScanned: jest.fn() };
+  },
+}));
+jest.mock('../../../../services/DeviceNetworkService/useDeviceNetwork', () => ({ useDeviceNetwork: () => mockNetwork }));
+jest.mock('../../../../services/DeviceNetworkService', () => ({ deviceNetworkService: {} }));
+jest.mock(
+  '../../../../services/DeviceNetworkService/cloudConfig',
+  () => ({ loadCloudConfig: () => Promise.resolve(undefined), applyAndSaveCloudConfig: jest.fn(), clearCloudConfig: jest.fn() }),
+);
+jest.mock('../../focus', () => ({ useConfigFocus: () => mockFocus }));
+interface TestNode {
+  props: { testID?: string; children?: React.ReactNode; disabled?: boolean; onPress(): void; onChangeText(value: string): void; onValueChange(value: string): void };
+  findAll(predicate: (node: TestNode) => boolean): TestNode[];
+  findByProps(props: Record<string, unknown>): TestNode;
+  findAllByProps(props: Record<string, unknown>): TestNode[];
+  findByType(type: string): TestNode;
+  findAllByType(type: string): TestNode[];
+}
+interface TestView {
+  root: TestNode;
+  update(element: React.ReactElement): void;
+  unmount(): void;
+}
+const { create, act } = jest.requireActual<{
+  create: (element: React.ReactElement) => TestView;
+  act: (work: () => Promise<void>) => Promise<void>;
+}>(require.resolve('react-test-renderer', { paths: [require.resolve('jest-expo/package.json')] }));
+(globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+async function flush(work: () => void | Promise<void>) {
+  await act(async () => {
+    await work();
+  });
+}
+let view: ReturnType<typeof create>;
+const byId = (id: string) => view.root.findByProps({ testID: id });
+
+beforeEach(() => {
+  jest.clearAllMocks();
+  mockFocus = {};
+  mockNetwork = {
+    started: true,
+    initializing: false,
+    pairingInviteAvailable: false,
+    localDevice: { displayName: 'Phone', peerId: 'phone' },
+    devices: [],
+    pairingSessions: [],
+    cloudStatus: { status: 'not-configured' },
+    refresh: mockRefresh,
+    requestPairingInvite: mockRequestInvite,
+    requestLocalPairing: mockRequestLocal,
+    connectDeviceAddress: mockConnectAddress,
+    acceptPairing: mockAccept,
+    rejectPairing: jest.fn(),
+  };
+});
+afterEach(async () => {
+  await flush(() => {
+    view.unmount();
+  });
+});
+async function render() {
+  await flush(() => {
+    view = create(<DeviceNetworkSettings />);
+  });
+}
+
+describe('mobile device network settings', () => {
+  it('offers nearby pairing in the main view with the resolved WebSocket address', async () => {
+    const multiaddrs = ['/ip4/192.168.1.10/tcp/18181/ws/p2p/desktop'];
+    mockNetwork.discoveryStatus = 'scanning';
+    mockNetwork.devices = [{
+      peerId: 'desktop',
+      displayName: 'Nearby Desktop',
+      platform: 'desktop',
+      trustMode: 'local-pairing',
+      trusted: false,
+      reachability: { state: 'online', paths: ['lan'] },
+      multiaddrs,
+    }];
+    await render();
+    const nearby = byId('device-network-nearby-devices');
+    const pair = nearby.findAllByType('Button').find(button => button.props.children === 'DeviceNetwork.Pair');
+    expect(pair).toBeDefined();
+    expect(view.root.findAllByProps({ testID: 'device-network-advanced' })).toHaveLength(0);
+    await flush(() => {
+      pair!.props.onPress();
+    });
+    expect(mockRequestLocal).toHaveBeenCalledWith('desktop', { multiaddrs });
+  });
+
+  it('starts with one scan action and a paste option, keeping technical and empty sections out of the main view', async () => {
+    await render();
+    expect(byId('device-network-scan-invite').props.disabled).toBe(false);
+    expect(byId('device-network-paste-invite')).toBeDefined();
+    for (
+      const hidden of [
+        'device-network-invite-unavailable',
+        'device-network-local-device',
+        'device-network-direct-address',
+        'device-network-pairing-requests',
+        'device-network-trusted-devices',
+      ]
+    ) {
+      expect(view.root.findAllByProps({ testID: hidden })).toHaveLength(0);
+    }
+    expect(view.root.findAllByType('Text').filter(text => text.props.children === 'DeviceNetwork.EmptyDevicesHelp')).toHaveLength(1);
+    expect(view.root.findAllByProps({ testID: 'device-network-generate-pairing-invite' })).toHaveLength(0);
+    expect(view.root.findAllByProps({ testID: 'device-network-advanced' })).toHaveLength(0);
+    expect(mockRequestInvite).not.toHaveBeenCalled();
+    await flush(() => {
+      byId('device-network-advanced-toggle').props.onPress();
+    });
+    expect(byId('device-network-advanced')).toBeDefined();
+    expect(byId('device-network-local-device')).toBeDefined();
+    expect(byId('device-network-direct-address')).toBeDefined();
+  });
+
+  it('opens advanced settings for a targeted cloud field', async () => {
+    mockFocus = { field: 'access-token' };
+    await render();
+    expect(byId('device-network-advanced')).toBeDefined();
+  });
+
+  it('disables pairing during initialization and offers retry after startup failure', async () => {
+    mockNetwork.started = false;
+    mockNetwork.initializing = true;
+    await render();
+    expect(byId('device-network-scan-invite').props.disabled).toBe(true);
+    mockNetwork.initializing = false;
+    mockNetwork.error = new Error('startup');
+    await flush(() => {
+      view.update(<DeviceNetworkSettings />);
+    });
+    expect(byId('device-network-refresh').props.children).toBe('DeviceNetwork.RetryStart');
+    await flush(() => {
+      byId('device-network-refresh').props.onPress();
+    });
+    expect(mockRefresh).toHaveBeenCalledTimes(1);
+  });
+
+  it('scans and pastes signed invites without automatically authorizing the peer', async () => {
+    await render();
+    await flush(() => {
+      mockScanHandler('signed-invite');
+    });
+    expect(mockRequestInvite).toHaveBeenCalledWith('signed-invite');
+    await flush(() => {
+      byId('device-network-paste-invite').props.onPress();
+    });
+    await flush(() => {
+      byId('device-network-pairing-invite-input').props.onChangeText(' second-invite ');
+    });
+    await flush(() => {
+      byId('device-network-pair-invite').props.onPress();
+    });
+    expect(mockRequestInvite).toHaveBeenLastCalledWith('second-invite');
+    expect(mockAccept).not.toHaveBeenCalled();
+  });
+
+  it('direct dialing uses the trust-aware connection action and rejects unsupported transport', async () => {
+    await render();
+    await flush(() => {
+      byId('device-network-advanced-toggle').props.onPress();
+    });
+    await flush(() => {
+      byId('device-network-direct-address').props.onChangeText('/ip4/192.168.1.8/tcp/9000/ws/p2p/desktop');
+    });
+    await flush(() => {
+      byId('device-network-direct-connect').props.onPress();
+    });
+    expect(mockConnectAddress).toHaveBeenCalledWith('desktop', { multiaddrs: ['/ip4/192.168.1.8/tcp/9000/ws/p2p/desktop'] });
+    expect(mockAccept).not.toHaveBeenCalled();
+    expect(mockRequestLocal).not.toHaveBeenCalled();
+    await flush(() => {
+      byId('device-network-advanced-toggle').props.onPress();
+    });
+    await flush(() => {
+      byId('device-network-direct-address').props.onChangeText('/ip4/192.168.1.8/tcp/9000/p2p/desktop');
+    });
+    await flush(() => {
+      byId('device-network-direct-connect').props.onPress();
+    });
+    expect(mockConnectAddress).toHaveBeenCalledTimes(1);
+    expect(view.root.findByProps({ accessibilityRole: 'alert' }).props.children).toBe('DeviceNetwork.ErrorTransport');
+  });
+
+  it('lets users return from paste without sending or losing their draft', async () => {
+    await render();
+    await flush(() => {
+      byId('device-network-paste-invite').props.onPress();
+    });
+    expect(view.root.findAllByProps({ testID: 'device-network-scan-invite' })).toHaveLength(0);
+    await flush(() => {
+      byId('device-network-pairing-invite-input').props.onChangeText('draft');
+    });
+    await flush(() => {
+      byId('device-network-pairing-back').props.onPress();
+    });
+    expect(byId('device-network-scan-invite')).toBeDefined();
+    expect(mockRequestInvite).not.toHaveBeenCalled();
+  });
+
+  it('shows trusted devices with sync directly, without technical IDs or empty prompts', async () => {
+    mockNetwork.devices = [{ peerId: 'private-peer-id', displayName: 'My Desktop', trusted: true, trustMode: 'local-pairing', reachability: { state: 'online' } }];
+    await render();
+    expect(byId('device-network-trusted-devices')).toBeDefined();
+    expect(view.root.findAllByType('Button').filter(button => button.props.children === 'DeviceNetwork.Sync')).toHaveLength(1);
+    expect(view.root.findAllByType('Button').filter(button => button.props.children === 'DeviceNetwork.RemoveTrustedDevice')).toHaveLength(0);
+    expect(view.root.findAllByType('Text').some(text => text.props.children === 'private-peer-id' || text.props.children === 'DeviceNetwork.EmptyDevicesHelp')).toBe(false);
+    expect(view.root.findAllByProps({ testID: 'device-network-pairing-requests' })).toHaveLength(0);
+  });
+
+  it('requires an explicit matching-code confirmation and reminds users to authorize the other side', async () => {
+    mockNetwork.pairingSessions = [{ sessionId: 'session', status: 'pending', confirmCode: '123456', remotePeerId: 'desktop', remoteDeviceName: 'Desktop', direction: 'outbound' }];
+    await render();
+    expect(mockAccept).not.toHaveBeenCalled();
+    const ids = view.root.findAll(node => node.props.testID !== undefined).map(node => node.props.testID);
+    expect(ids.indexOf('device-network-pairing-requests')).toBeLessThan(ids.indexOf('device-network-scan-invite'));
+    const confirm = view.root.findAllByType('Button').find(button => button.props.children === 'DeviceNetwork.ConfirmMatchingCode')!;
+    await flush(() => {
+      confirm.props.onPress();
+    });
+    expect(mockAccept).toHaveBeenCalledWith('session');
+    expect(view.root.findAllByType('Text').some(text => text.props.children === 'DeviceNetwork.AcceptedLocally')).toBe(true);
+  });
+});

@@ -90,7 +90,9 @@ it.each(
     expect(button.props.labelStyle).toEqual({ padding: 15 });
     expect(button.props.styleRule.trim()).toBe('margin: 10px;');
   }
+  jest.spyOn(Date, 'now').mockReturnValueOnce(1234);
   agent.props.onPress();
+  jest.restoreAllMocks();
   workspace.props.onPress();
-  expect(mockNavigate.mock.calls).toEqual([['AgentChat'], ['CreateWorkspace']]);
+  expect(mockNavigate.mock.calls).toEqual([['AgentChat', { conversationId: undefined, entryKey: '1234' }], ['CreateWorkspace']]);
 });

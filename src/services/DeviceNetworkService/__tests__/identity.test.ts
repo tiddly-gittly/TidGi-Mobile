@@ -1,3 +1,4 @@
+jest.mock('../lanDiscovery', () => ({ MobileLanDiscovery: jest.fn().mockImplementation(() => ({ start: jest.fn(), stop: jest.fn() })) }));
 const mockSecureValues = new Map<string, string>();
 const mockGetItem = jest.fn((key: string) => Promise.resolve(mockSecureValues.get(key) ?? null));
 const mockSetItem = jest.fn((key: string, value: string) => {
@@ -5,6 +6,8 @@ const mockSetItem = jest.fn((key: string, value: string) => {
   return Promise.resolve();
 });
 const mockCoreStart = jest.fn(() => Promise.resolve());
+const mockRequestLocalPairing = jest.fn(() => Promise.resolve({ sessionId: 'pending-session', status: 'pending' }));
+const mockMultiaddrs = jest.fn<string[], []>(() => []);
 const mockCoreStop = jest.fn(() => Promise.resolve());
 const mockPairingSessions = jest.fn();
 const mockAcceptPairing = jest.fn(() => Promise.resolve());
@@ -29,6 +32,8 @@ jest.mock('@memeloop/libp2p/browser', () => {
     CloudDeviceAuthorizer: jest.fn(),
     Libp2pDeviceNetworkService: jest.fn().mockImplementation(() => ({
       start: mockCoreStart,
+      getMultiaddrs: mockMultiaddrs,
+      requestLocalPairing: mockRequestLocalPairing,
       stop: mockCoreStop,
       listPairingSessions: mockPairingSessions,
       acceptPairing: mockAcceptPairing,
@@ -183,6 +188,35 @@ describe('Mobile device identity persistence', () => {
 
     await expect(service.start()).resolves.toBeUndefined();
     expect(mockCoreStart).toHaveBeenCalledTimes(1);
+    await service.stop();
+  });
+
+  it('closes failed startup transports before retrying', async () => {
+    mockCoreStart.mockRejectedValueOnce(new Error('transport-failed'));
+    const service = new DeviceNetworkService();
+    await expect(service.start()).rejects.toThrow('transport-failed');
+    expect(mockCoreStop).toHaveBeenCalledTimes(1);
+    expect(service.canCreatePairingInvite()).toBe(false);
+    await expect(service.start()).resolves.toBeUndefined();
+    expect(mockCoreStart).toHaveBeenCalledTimes(2);
+    await service.stop();
+  });
+
+  it('starts before dialing supported explicit addresses and never automatically accepts trust', async () => {
+    const service = new DeviceNetworkService();
+    await expect(service.requestLocalPairing('desktop', {
+      multiaddrs: [
+        '/ip4/192.168.1.8/tcp/9000',
+        '/ip4/192.168.1.8/tcp/9001/ws',
+      ],
+    })).resolves.toMatchObject({ status: 'pending' });
+    expect(mockCoreStart).toHaveBeenCalledTimes(1);
+    expect(mockRequestLocalPairing).toHaveBeenCalledWith('desktop', { multiaddrs: ['/ip4/192.168.1.8/tcp/9001/ws'] });
+    expect(mockAcceptPairing).not.toHaveBeenCalled();
+    mockMultiaddrs.mockReturnValueOnce(['/p2p-circuit']);
+    expect(service.canCreatePairingInvite()).toBe(false);
+    mockMultiaddrs.mockReturnValueOnce(['/dns4/relay.example.com/tcp/443/wss/p2p/relay/p2p-circuit/p2p/phone']);
+    expect(service.canCreatePairingInvite()).toBe(true);
     await service.stop();
   });
 

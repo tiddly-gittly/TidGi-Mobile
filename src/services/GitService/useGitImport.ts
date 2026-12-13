@@ -11,6 +11,7 @@ import { prepareGitRepositoryContent, registerWikiWorkspaceWithCleanup, removeWi
 import { IWikiWorkspace, useWorkspaceStore } from '../../store/workspace';
 
 export interface IGitImportQRCode {
+  remoteSource?: IWikiWorkspace['remoteSource'];
   baseUrl: string;
   gitUrl?: string;
   /** Token is optional - empty/undefined means anonymous access (insecure) */
@@ -154,9 +155,13 @@ export function useGitImport() {
         mainWikiID: qrData.mainWikiID ?? null,
       }, wikiFolderLocation);
 
-      setCreatedWorkspace(newWorkspace);
+      if (qrData.remoteSource) {
+        useWorkspaceStore.getState().update(newWorkspace.id, { remoteSource: qrData.remoteSource });
+      }
+      const completedWorkspace = qrData.remoteSource ? { ...newWorkspace, remoteSource: qrData.remoteSource } : newWorkspace;
+      setCreatedWorkspace(completedWorkspace);
       setStatus('success');
-      return newWorkspace;
+      return completedWorkspace;
     } catch (importError) {
       const errorMessage = (importError as Error).message;
       console.error('Git import failed:', errorMessage, (importError as Error).stack);

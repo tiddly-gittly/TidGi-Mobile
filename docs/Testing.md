@@ -229,9 +229,9 @@ These scenarios verify importing a wiki from TidGi Desktop and syncing changes.
    The `authToken` survives Desktop restarts (persisted in settings.json).
    It only changes if the workspace is re-created.
 
-4. **adb reverse port mapping** — the test hooks automatically set up
-   `adb reverse tcp:8081` (Metro) and the Desktop server port. You do NOT
-   need to do this manually.
+4. **Network path** — use the computer's Wi-Fi address in `TIDGI_DESKTOP_URL` for a
+   physical LAN test. Only a loopback Desktop URL uses USB port forwarding. Metro
+   has its own connection and does not carry wiki traffic.
 
 ### Running
 
@@ -255,7 +255,7 @@ pnpm detox:test -- --tags "@conflict"
 ### Device requirements for @mobilesync
 
 Same as the general prerequisites above, plus:
-- **USB connected** — `adb reverse` is set up automatically by the test hooks
+- **USB connected** for device control; keep Wi-Fi connected when testing the LAN path.
 - At least 200 MB free storage for the cloned wiki
 
 ### Technical notes

@@ -2,9 +2,10 @@ import useDebouncedCallback from 'beautiful-react-hooks/useDebouncedCallback';
 import React, { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Alert, Linking, StyleSheet, View } from 'react-native';
-import { Button, SegmentedButtons, Switch, Text, TextInput } from 'react-native-paper';
+import { Button, List, SegmentedButtons, Switch, Text, TextInput } from 'react-native-paper';
 import { FlexibleText, SwitchContainer } from '../../../components/PreferenceWidgets';
 import { useConfigStore } from '../../../store/config';
+import type { ConfigDetailPage } from '../detailPages';
 import { getActionHandler } from '../schema/actionRegistry';
 import { getCustomItem } from '../schema/customItems';
 import { ActionItemSchema, CustomItemSchema, LinkItemSchema, PreferenceItemSchema, SegmentedItemSchema, TextInputItemSchema, ToggleItemSchema } from '../schema/types';
@@ -175,8 +176,22 @@ function CustomItemRenderer({ item }: { item: CustomItemSchema }) {
 
 // --- Dispatcher ---------------------------------------------------------------
 
-export function PreferenceItem({ item }: { item: PreferenceItemSchema }): React.JSX.Element | null {
+export function PreferenceItem({ item, onOpenPage }: { item: PreferenceItemSchema; onOpenPage: (page: ConfigDetailPage) => void }): React.JSX.Element | null {
+  const { t } = useTranslation();
   switch (item.type) {
+    case 'page':
+      return (
+        <List.Item
+          testID={`config-open-${item.key}`}
+          title={t(item.titleKey)}
+          description={item.descriptionKey && t(item.descriptionKey)}
+          left={props => <List.Icon {...props} icon={item.icon} />}
+          right={props => <List.Icon {...props} icon='chevron-right' />}
+          onPress={() => {
+            onOpenPage(item.key);
+          }}
+        />
+      );
     case 'toggle':
       return <ToggleItemRenderer item={item} />;
     case 'segmented':

@@ -83,6 +83,9 @@ describe('HtmlWorkspaceService', () => {
         syncType: 'html',
         workspaceId: 'html-wiki',
         workspaceName: 'HTML Wiki',
+        remoteSource: { peerId: 'paired-desktop', workspaceId: 'html-wiki' },
+        tokenAuthHeaderName: 'X-Auth',
+        tokenAuthHeaderValue: 'secret',
       },
       'HTML Wiki',
       'server-1',
@@ -93,8 +96,10 @@ describe('HtmlWorkspaceService', () => {
     expect(useWorkspaceStore.getState().workspaces[0]).toMatchObject({
       id: 'html-wiki',
       remoteRevision: 'r1',
+      remoteSource: { peerId: 'paired-desktop', workspaceId: 'html-wiki' },
       type: 'html',
     });
+    expect(global.fetch).toHaveBeenCalledWith('http://desktop.local:5212/tidgi-html-sync/file', { headers: { 'X-Auth': 'secret' } });
   });
 
   it('uploads local HTML when the workspace has local saves', async () => {

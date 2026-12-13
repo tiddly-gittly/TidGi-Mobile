@@ -9,6 +9,8 @@ import {
   decodeConversationProjectionCursor,
   encodeConversationProjectionCursor,
 } from 'memeloop';
+import { lightweightToolListProjectionSql } from 'memeloop/mobile';
+import { type MessageDetailPageRequest, readSqliteMessageDetailPage } from 'memeloop/mobile';
 import { type ConversationMessageCursor, type ConversationMessageListProjection, messageCursor, type TurnDetailProjectionCursor } from 'memeloop/mobile';
 import { type AgentSqlDatabase } from './storagePort';
 import type { DisplayMessageIndexRow, EventRow, MessageRow, SqlValue } from './storageShared';
@@ -94,6 +96,18 @@ export class MobileMessageDetails {
     );
     callOptions.signal?.throwIfAborted();
     return row;
+  }
+
+  public async readMessageDetailPage(request: MessageDetailPageRequest, callOptions: ConversationReadCallOptions = {}) {
+    callOptions.signal?.throwIfAborted();
+    const database = await this.context.database();
+    const result = await readSqliteMessageDetailPage(
+      { query: async <T>(sql: string, parameters: Array<string | number>): Promise<T> => await database.getAllAsync(sql, parameters) as T },
+      request,
+      { canonicalColumn: 'messageJson', visiblePredicate: 'message.visible = 1' },
+    );
+    callOptions.signal?.throwIfAborted();
+    return result;
   }
 
   public async readMessageDetailRange(
@@ -224,7 +238,7 @@ export class MobileMessageDetails {
       let items: ConversationMessageListProjection[] = [];
       if (selectedIds.length > 0) {
         const rows = await database.getAllAsync<MessageRow>(
-          `SELECT displayJson AS messageJson FROM messages
+          `SELECT ${lightweightToolListProjectionSql('displayJson')} AS messageJson FROM messages
            WHERE conversationId = ? AND turnId = ? AND visible = 1
              AND messageId IN (${selectedIds.map(() => '?').join(', ')})
            ORDER BY ${readingForward ? CURSOR_ORDER : CURSOR_ORDER_DESC}`,

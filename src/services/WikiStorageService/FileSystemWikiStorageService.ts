@@ -23,6 +23,7 @@ import { getWikiTiddlerFolderPath } from '../../constants/paths';
 import { useConfigStore } from '../../store/config';
 import { IWikiWorkspace, useWorkspaceStore } from '../../store/workspace';
 import { trackNewUserTiddlerCreated } from '../AnalyticsService';
+import { changeRelatedChats, readRelatedChats, RELATED_CHATS_FIELD, type RelatedChatAction, stringifyRelatedChats } from '../ConversationEntryService/relatedChats';
 import { gitDiffChangedFiles } from '../GitService';
 import { type IScopedLogger, logFor } from '../LoggerService';
 import { type ContentTypeInfoEntry } from './contentTypeInfo';
@@ -43,7 +44,7 @@ import { readTidgiConfig } from './tidgiConfigManager';
 import { IWikiServerStatusObject } from './types';
 
 /**
- * Service for reading/writing tiddlers to filesystem as .tid/.meta or .md/.md.meta files
+ * Service for reading/writing .tid/.meta files and JSON tiddler containers
  * Used by expo-file-system-syncadaptor in WebView
  */
 export class FileSystemWikiStorageService {
@@ -59,12 +60,15 @@ export class FileSystemWikiStorageService {
    */
   readonly #tiddlerFilePathByTitle = new Map<string, string>();
   /**
-   * Reverse lookup: absolute file path → tiddler title.
+   * Reverse lookup: absolute file path → tiddler titles (JSON containers can hold several).
    * Built alongside `#tiddlerFilePathByTitle` and kept in sync.
    * Used by `getWikiChangeObserver$` to map git-changed file paths back
    * to tiddler titles without re-parsing file headers.
    */
-  readonly #titleByFilePath = new Map<string, string>();
+  readonly #titleByFilePath = new Map<string, Set<string>>();
+  readonly #jsonContainerPaths = new Set<string>();
+  #fileIndexBuilt = false;
+  readonly #relatedChatsByTitle = new Map<string, string[]>();
 
   /**
    * Promise that resolves when `buildFileIndex()` has completed.
@@ -128,7 +132,7 @@ export class FileSystemWikiStorageService {
    */
   async buildFileIndex(): Promise<void> {
     await this.#runExclusive(async () => {
-      if (this.#tiddlerFilePathByTitle.size > 0) {
+      if (this.#fileIndexBuilt) {
         this.#logger.log(`buildFileIndex: index already built (${this.#tiddlerFilePathByTitle.size} entries), skipping.`);
         return;
       }
@@ -164,6 +168,13 @@ export class FileSystemWikiStorageService {
         const elapsed = Date.now() - startedAt;
         this.#logger.log(`buildFileIndex: completed in ${elapsed}ms. Indexed ${this.#tiddlerFilePathByTitle.size} tiddler(s)`);
         console.log(`${new Date().toISOString()} [WikiStorageService] buildFileIndex completed in ${elapsed}ms, ${this.#tiddlerFilePathByTitle.size} tiddlers`);
+        this.#fileIndexBuilt = true;
+      } catch (error) {
+        this.#tiddlerFilePathByTitle.clear();
+        this.#titleByFilePath.clear();
+        this.#jsonContainerPaths.clear();
+        this.#relatedChatsByTitle.clear();
+        throw error;
       } finally {
         this.#isBuildingFileIndex = false;
       }
@@ -184,7 +195,8 @@ export class FileSystemWikiStorageService {
       if (!info.exists || !info.isDirectory) return;
 
       const relativePaths = await ExternalStorage.readDirRecursive(plainFolderPath);
-      const tidFiles = relativePaths.filter((p: string) => p.endsWith('.tid') || p.endsWith('.json') || p.endsWith('.meta'));
+      const relativePathSet = new Set(relativePaths);
+      const tidFiles = relativePaths.filter((p: string) => p.endsWith('.tid') || p.endsWith('.meta') || (p.endsWith('.json') && !relativePathSet.has(`${p}.meta`)));
       const absolutePaths = tidFiles.map((p: string) => `${plainFolderPath}${plainFolderPath.endsWith('/') ? '' : '/'}${p}`);
 
       if (absolutePaths.length === 0) return;
@@ -201,11 +213,22 @@ export class FileSystemWikiStorageService {
         const jsonString = await batchParser(batch, true);
         const parsed = JSON.parse(jsonString) as unknown;
         if (!Array.isArray(parsed)) throw new Error('native batch parser returned a non-array result');
-        const tiddlers = parsed as unknown[];
-        if (tiddlers.length !== batch.length && tiddlers.some(tiddler =>
-          !isNativeTiddlerRecord(tiddler) || typeof tiddler._filepath !== 'string',
-        )) {
-          throw new Error(`native batch parser result count ${tiddlers.length} does not match input count ${batch.length}`);
+        let tiddlers = parsed as unknown[];
+        // Old native modules omit provenance for expanded JSON arrays. Even
+        // equal result/input counts cannot establish positional correspondence.
+        if (tiddlers.some(tiddler => isNativeTiddlerRecord(tiddler) && typeof tiddler._filepath !== 'string')) {
+          tiddlers = [];
+          for (const sourcePath of batch) {
+            const records: unknown = JSON.parse(await batchParser([sourcePath], true));
+            if (!Array.isArray(records)) throw new Error('native batch parser returned a non-array result');
+            for (const record of records) {
+              if (!isNativeTiddlerRecord(record)) throw new Error('native batch parser returned an invalid tiddler');
+              if (typeof record._filepath === 'string' && toPlainPath(record._filepath) !== sourcePath) {
+                throw new Error('native batch parser returned an unexpected source path');
+              }
+              tiddlers.push({ ...record, _filepath: sourcePath });
+            }
+          }
         }
         for (let resultIndex = 0; resultIndex < tiddlers.length; resultIndex++) {
           const tiddler = tiddlers[resultIndex];
@@ -217,18 +240,13 @@ export class FileSystemWikiStorageService {
             throw new Error(`native batch parser returned a tiddler without a title at index ${resultIndex}`);
           }
 
-          // Current native modules tag each result with its source path. Older
-          // modules preserved input ordering but omitted `_filepath`; use the
-          // corresponding batch entry only when that fallback exists.
-          const taggedPath = typeof tiddler._filepath === 'string' && tiddler._filepath.length > 0
-            ? tiddler._filepath
-            : batch[resultIndex];
+          const taggedPath = tiddler._filepath;
           if (typeof taggedPath !== 'string' || taggedPath.length === 0) {
             throw new Error(`native batch parser omitted source path at index ${resultIndex}`);
           }
           const plainPath = toPlainPath(taggedPath);
-          if (!plainPath.startsWith('/')) {
-            throw new Error(`native batch parser returned a non-absolute source path at index ${resultIndex}`);
+          if (!batch.includes(plainPath)) {
+            throw new Error(`native batch parser returned an unexpected source path at index ${resultIndex}`);
           }
           const isMetaFile = plainPath.endsWith('.meta');
           // For .meta companions, register the body file path, not the .meta file.
@@ -236,11 +254,17 @@ export class FileSystemWikiStorageService {
           // Store file:// URI for internal paths so ensureDirectory / File() work
           const storedPath = isExternal ? bodyPlainPath : `file://${bodyPlainPath}`;
           this.#tiddlerFilePathByTitle.set(title, storedPath);
-          this.#titleByFilePath.set(bodyPlainPath, title);
+          this.#cacheRelatedChats(title, tiddler[RELATED_CHATS_FIELD]);
+          this.#registerFileTitle(bodyPlainPath, title);
           // Also map the .meta path so metadata-only changes are detected.
           if (isMetaFile) {
-            this.#titleByFilePath.set(plainPath, title);
+            this.#registerFileTitle(plainPath, title);
           }
+        }
+      }
+      for (const sourcePath of absolutePaths) {
+        if (sourcePath.endsWith('.json') && !absolutePaths.includes(`${sourcePath}.meta`)) {
+          await this.#indexJsonContainer(this.#toStoredFilePath(sourcePath), false);
         }
       }
     } catch (error) {
@@ -250,17 +274,22 @@ export class FileSystemWikiStorageService {
   }
 
   /**
-   * Recursively scan a directory for .tid and .meta files and register their titles.
+   * Recursively scan .tid/.json/.meta files and register their titles.
    * For .meta companions, the body file path is registered instead.
    */
   async #indexDirectory(directoryPath: string): Promise<void> {
     try {
       const tidFilePaths = await listTiddlerIndexFilesRecursively(directoryPath);
       for (const filePath of tidFilePaths) {
-        await this.#indexTiddlerFile(filePath);
+        if (filePath.endsWith('.json')) {
+          if (!tidFilePaths.includes(`${filePath}.meta`)) await this.#indexJsonContainer(filePath);
+        } else {
+          await this.#indexTiddlerFile(filePath);
+        }
       }
     } catch (error) {
       console.warn(`buildFileIndex: failed to scan ${directoryPath}: ${(error as Error).message}`);
+      throw error;
     }
   }
 
@@ -281,10 +310,12 @@ export class FileSystemWikiStorageService {
           ? this.#toStoredFilePath(getBodyFilePathFromMetaPath(filePath))
           : filePath;
         this.#tiddlerFilePathByTitle.set(title, storedPath);
-        this.#titleByFilePath.set(toPlainPath(storedPath), title);
+        const header = isMetaFile ? content : content.split(/\r?\n\r?\n/, 1)[0];
+        this.#cacheRelatedChats(title, parseMetadataFile(header)[RELATED_CHATS_FIELD]);
+        this.#registerFileTitle(toPlainPath(storedPath), title);
         // Also map the .meta path so metadata-only changes are detected.
         if (isMetaFile) {
-          this.#titleByFilePath.set(toPlainPath(filePath), title);
+          this.#registerFileTitle(toPlainPath(filePath), title);
         }
       }
     } catch (error) {
@@ -409,6 +440,13 @@ export class FileSystemWikiStorageService {
         // in place. If the type changed (e.g. default → markdown), generate a new
         // path and delete the old file to match desktop's move semantic.
         const oldPath = this.#tiddlerFilePathByTitle.get(title);
+        const isJsonContainer = oldPath !== undefined && this.#jsonContainerPaths.has(toPlainPath(oldPath));
+        if (isJsonContainer && this.#isPathWithinDirectory(oldPath, targetDirectory)) {
+          await this.#updateJsonContainer(oldPath, title, { ...mutableFields, title, ...(text === undefined ? {} : { text }) });
+          if (RELATED_CHATS_FIELD in mutableFields) this.#cacheRelatedChats(title, mutableFields[RELATED_CHATS_FIELD]);
+          return Etag;
+        }
+
         // Resolve the target extension. Plugin types unknown to the build-time
         // static table will be resolved via the runtime registry after the
         // WebView syncs $tw.config.contentTypeInfo. If still unknown, conservatively
@@ -419,7 +457,7 @@ export class FileSystemWikiStorageService {
         // Safety: if index is corrupted (e.g. native batch parser ordering bug),
         // the oldPath might belong to a different title. Verify via reverse index.
         const oldPathOwner = oldPath ? this.#getIndexedTitleForPath(oldPath) : undefined;
-        const oldPathIsValid = oldPath === undefined || oldPathOwner === undefined || oldPathOwner === title;
+        const oldPathIsValid = isJsonContainer || oldPath === undefined || oldPathOwner === undefined || oldPathOwner === title;
         if (!oldPathIsValid) {
           this.#logger.warn(
             `saveTiddler "${title}": index corruption detected — oldPath belongs to "${oldPathOwner}": ${toPlainPath(oldPath)}. ` +
@@ -473,7 +511,10 @@ export class FileSystemWikiStorageService {
           // could map a different tiddler's path to this title, and blindly
           // deleting it would destroy data.
           const oldPathOwner = this.#getIndexedTitleForPath(oldPath);
-          if (oldPathOwner !== undefined && oldPathOwner !== title) {
+          if (isJsonContainer) {
+            await this.#updateJsonContainer(oldPath, title);
+            this.#unregisterFileTitle(oldPath, title);
+          } else if (oldPathOwner !== undefined && oldPathOwner !== title) {
             this.#logger.warn(
               `saveTiddler "${title}": refusing to cleanup oldPath owned by "${oldPathOwner}": ${toPlainPath(oldPath)}. ` +
                 `This indicates a corrupted file index — consider rebuilding.`,
@@ -498,11 +539,12 @@ export class FileSystemWikiStorageService {
 
         // Update registries (≈ desktop boot.files[title] = savedFileInfo)
         this.#tiddlerFilePathByTitle.set(title, fullPath);
-        this.#titleByFilePath.set(toPlainPath(fullPath), title);
+        this.#cacheRelatedChats(title, allFields[RELATED_CHATS_FIELD]);
+        this.#registerFileTitle(toPlainPath(fullPath), title);
         // For non-tid companions (.md, .txt, .svg, etc.), also map the .meta path
         // so metadata-only changes are detected by the change observer.
         if (isSeparateMetaType) {
-          this.#titleByFilePath.set(`${toPlainPath(fullPath)}.meta`, title);
+          this.#registerFileTitle(`${toPlainPath(fullPath)}.meta`, title);
         }
 
         if (shouldTrackCreatedUserTiddler) {
@@ -581,7 +623,7 @@ export class FileSystemWikiStorageService {
   }
 
   #getIndexedTitleForPath(filePath: string): string | undefined {
-    return this.#titleByFilePath.get(toPlainPath(filePath));
+    return this.#titleByFilePath.get(toPlainPath(filePath))?.values().next().value;
   }
 
   #resolveDeleteFilePath(title: string, exactFilePath: string | undefined, registryPath: string | undefined): string | undefined {
@@ -744,6 +786,14 @@ export class FileSystemWikiStorageService {
         return true;
       }
 
+      if (this.#jsonContainerPaths.has(toPlainPath(filePath))) {
+        await this.#updateJsonContainer(filePath, title);
+        this.#tiddlerFilePathByTitle.delete(title);
+        this.#relatedChatsByTitle.delete(title);
+        this.#unregisterFileTitle(filePath, title);
+        return true;
+      }
+
       this.#logger.log(`deleteTiddler "${title}" → ${toPlainPath(filePath)}`);
       this.#logger.log('deleteTiddler input details', {
         exactFilePath,
@@ -787,6 +837,7 @@ export class FileSystemWikiStorageService {
       }
 
       this.#tiddlerFilePathByTitle.delete(title);
+      this.#relatedChatsByTitle.delete(title);
       this.#titleByFilePath.delete(toPlainPath(filePath));
       this.#titleByFilePath.delete(`${toPlainPath(filePath)}.meta`);
       if (typeof registryPath === 'string' && registryPath !== filePath) {
@@ -810,6 +861,12 @@ export class FileSystemWikiStorageService {
     const filePath = this.#tiddlerFilePathByTitle.get(title);
     if (!filePath) {
       return undefined;
+    }
+    if (this.#jsonContainerPaths.has(toPlainPath(filePath))) {
+      const document = await this.#readJsonContainer(filePath);
+      const record = (Array.isArray(document) ? document : [document]).find(item => isJsonTiddler(item) && item.title === title);
+      if (!isJsonTiddler(record)) throw new Error(`JSON container no longer contains "${title}"`);
+      return typeof record.text === 'string' ? record.text : '';
     }
     try {
       // Non-.tid body files: encoding matters for binary types
@@ -856,8 +913,7 @@ export class FileSystemWikiStorageService {
             const changes: IChangedTiddlers = {};
             for (const changedFile of changedFiles) {
               // Derive tiddler title from file path
-              const title = this.#titleFromFilePath(changedFile.path);
-              if (title) {
+              for (const title of this.#titlesFromFilePath(changedFile.path)) {
                 if (changedFile.type === 'delete') {
                   changes[title] = { deleted: true };
                 } else {
@@ -888,28 +944,155 @@ export class FileSystemWikiStorageService {
   }
 
   /**
-   * Derive a tiddler title from a file path, using either the reverse index
+   * Derive tiddler titles from a file path, using either the reverse index
    * or the full workspace-relative path. The `relativePath` comes from
    * isomorphic-git's statusMatrix (relative to workspace root).
    */
-  #titleFromFilePath(relativePath: string): string | undefined {
-    // Try reverse lookup first: build absolute path and check
+  #titlesFromFilePath(relativePath: string): string[] {
     const absolutePath = `${toPlainPath(this.#workspace.wikiFolderLocation)}/${relativePath}`;
-    const titleFromIndex = this.#titleByFilePath.get(absolutePath);
-    if (titleFromIndex) return titleFromIndex;
-
-    // Also try checking all related workspace roots
+    const titles = new Set(this.#titleByFilePath.get(absolutePath));
     for (const [title, filePath] of this.#tiddlerFilePathByTitle) {
       const plainFilePath = toPlainPath(filePath);
-      if (plainFilePath.endsWith(`/${relativePath}`) || plainFilePath === absolutePath) {
-        return title;
-      }
+      if (plainFilePath.endsWith(`/${relativePath}`) || plainFilePath === absolutePath) titles.add(title);
     }
+    return [...titles];
+  }
 
-    return undefined;
+  #cacheRelatedChats(title: string, value: unknown): void {
+    const ids = readRelatedChats(value);
+    if (ids.length) this.#relatedChatsByTitle.set(title, ids);
+    else this.#relatedChatsByTitle.delete(title);
+  }
+
+  searchTiddlerTitles(query: string, limit = 50): string[] {
+    const normalized = query.trim().toLocaleLowerCase();
+    return [...this.#tiddlerFilePathByTitle.keys()]
+      .filter(title => !title.startsWith('$:/') && title.toLocaleLowerCase().includes(normalized))
+      .sort((left, right) => left.localeCompare(right))
+      .slice(0, Math.max(0, Math.min(limit, 100)));
+  }
+
+  getConversationBindings(conversationId: string): Array<{ title: string; isDefault: boolean }> {
+    return [...this.#relatedChatsByTitle].flatMap(([title, ids]) => ids.includes(conversationId) ? [{ title, isDefault: ids[0] === conversationId }] : []);
+  }
+
+  async updateRelatedChats(title: string, conversationId: string, action: RelatedChatAction): Promise<string[]> {
+    await this.indexReady;
+    return this.#runExclusive(async () => {
+      const filePath = this.#tiddlerFilePathByTitle.get(title);
+      if (!filePath) throw new Error('note_not_found');
+      if (this.#jsonContainerPaths.has(toPlainPath(filePath))) {
+        const document = await this.#readJsonContainer(filePath);
+        const entries = Array.isArray(document) ? document : [document];
+        const existing = entries.find(item => isJsonTiddler(item) && item.title === title);
+        if (!isJsonTiddler(existing)) throw new Error('note_not_found');
+        const ids = changeRelatedChats(readRelatedChats(existing[RELATED_CHATS_FIELD]), conversationId, action);
+        const updated = entries.map(entry => {
+          if (!isJsonTiddler(entry) || entry.title !== title) return entry;
+          const result = { ...entry };
+          if (ids.length) result[RELATED_CHATS_FIELD] = stringifyRelatedChats(ids);
+          else delete result['memeloop-relatedChats'];
+          return result;
+        });
+        await writeTextFile(filePath, JSON.stringify(Array.isArray(document) ? updated : updated[0], null, 2));
+        this.#cacheRelatedChats(title, ids);
+        return ids;
+      }
+      const isTid = filePath.endsWith('.tid');
+      const metadataPath = isTid ? filePath : `${filePath}.meta`;
+      const content = await readTextFile(metadataPath);
+      const divider = isTid ? /\r?\n\r?\n/.exec(content) : null;
+      const header = divider ? content.slice(0, divider.index) : content;
+      const fields = parseMetadataFile(header);
+      if (fields.title !== title) throw new Error('note_source_title_mismatch');
+      const ids = changeRelatedChats(readRelatedChats(fields[RELATED_CHATS_FIELD]), conversationId, action);
+      const lines = header.split(/\r?\n/).filter(line => line.slice(0, line.indexOf(':')).trim() !== RELATED_CHATS_FIELD);
+      if (ids.length) lines.push(`${RELATED_CHATS_FIELD}: ${stringifyRelatedChats(ids)}`);
+      const newline = content.includes('\r\n') ? '\r\n' : '\n';
+      const suffix = divider ? content.slice(divider.index) : '';
+      await writeTextFile(metadataPath, lines.join(newline) + suffix);
+      this.#cacheRelatedChats(title, ids);
+      return ids;
+    });
+  }
+
+  #registerFileTitle(filePath: string, title: string): void {
+    const plainPath = toPlainPath(filePath);
+    const titles = this.#titleByFilePath.get(plainPath) ?? new Set<string>();
+    titles.add(title);
+    this.#titleByFilePath.set(plainPath, titles);
+  }
+
+  #unregisterFileTitle(filePath: string, title: string): void {
+    const plainPath = toPlainPath(filePath);
+    const titles = this.#titleByFilePath.get(plainPath);
+    titles?.delete(title);
+    if (titles?.size === 0) this.#titleByFilePath.delete(plainPath);
+  }
+
+  async #indexJsonContainer(filePath: string, registerTitles = true): Promise<void> {
+    const content = await readTextFile(filePath);
+    let document: unknown;
+    try {
+      document = JSON.parse(content) as unknown;
+    } catch {
+      // Arbitrary JSON bodies are supported by the native loader too.
+      return;
+    }
+    const records = Array.isArray(document) ? document.filter(isJsonTiddler) : isJsonTiddler(document) ? [document] : [];
+    if (records.length === 0) return;
+    this.#jsonContainerPaths.add(toPlainPath(filePath));
+    if (!registerTitles) {
+      for (const record of records) {
+        if (toPlainPath(this.#tiddlerFilePathByTitle.get(record.title) ?? '') === toPlainPath(filePath)) {
+          this.#cacheRelatedChats(record.title, record[RELATED_CHATS_FIELD]);
+        }
+      }
+      return;
+    }
+    for (const record of records) {
+      this.#tiddlerFilePathByTitle.set(record.title, filePath);
+      this.#cacheRelatedChats(record.title, record[RELATED_CHATS_FIELD]);
+      this.#registerFileTitle(filePath, record.title);
+    }
+  }
+
+  async #readJsonContainer(filePath: string): Promise<Record<string, unknown> | unknown[]> {
+    const document: unknown = JSON.parse(await readTextFile(filePath));
+    if (!Array.isArray(document) && !isJsonTiddler(document)) {
+      throw new Error(`JSON tiddler container changed format: ${toPlainPath(filePath)}`);
+    }
+    return document;
+  }
+
+  async #updateJsonContainer(filePath: string, title: string, fields?: Record<string, unknown>): Promise<void> {
+    // Re-read inside the operation queue so consecutive updates retain siblings
+    // and fields which were not present in the WebView's save payload.
+    const document = await this.#readJsonContainer(filePath);
+    const entries = Array.isArray(document) ? document : [document];
+    if (!entries.some(entry => isJsonTiddler(entry) && entry.title === title)) {
+      throw new Error(`JSON container no longer contains "${title}"`);
+    }
+    const updated = entries.flatMap(entry => {
+      if (!isJsonTiddler(entry) || entry.title !== title) return [entry];
+      return fields === undefined ? [] : [{ ...entry, ...fields, title }];
+    });
+    if (updated.length === 0) {
+      // An empty array would be loaded as a new standalone JSON tiddler by
+      // older native parsers. Remove the file only after its final member.
+      await deleteFileWithEmptyParentsCleanup(filePath, this.#getCleanupStopDirectory(filePath));
+      this.#jsonContainerPaths.delete(toPlainPath(filePath));
+      return;
+    }
+    const result = Array.isArray(document) ? updated : updated[0];
+    await writeTextFile(filePath, JSON.stringify(result, null, 2));
   }
 }
 
-function isNativeTiddlerRecord(value: unknown): value is { title?: unknown; _filepath?: unknown } {
+function isJsonTiddler(value: unknown): value is Record<string, unknown> & { title: string } {
+  return isNativeTiddlerRecord(value) && typeof value.title === 'string' && value.title.length > 0;
+}
+
+function isNativeTiddlerRecord(value: unknown): value is Record<string, unknown> & { title?: unknown; _filepath?: unknown } {
   return value !== null && typeof value === 'object' && !Array.isArray(value);
 }

@@ -328,7 +328,7 @@ export async function findFileRecursively(
 }
 
 /**
- * Recursively list tiddler index files: .tid files and .meta companion files.
+ * Recursively list tiddler index files: .tid/.json files and .meta companions.
  * .meta files are needed to locate Markdown/binary tiddlers whose metadata
  * is stored separately from their body file.
  */
@@ -339,7 +339,7 @@ export async function listTiddlerIndexFilesRecursively(directoryPath: string): P
     if (!info.exists || !info.isDirectory) return [];
     const relativePaths = await ExternalStorage.readDirRecursive(plainPath).catch(() => [] as string[]);
     return relativePaths
-      .filter(relativePath => relativePath.endsWith('.tid') || relativePath.endsWith('.meta'))
+      .filter(relativePath => relativePath.endsWith('.tid') || relativePath.endsWith('.meta') || relativePath.endsWith('.json'))
       .map(relativePath => `${plainPath}${plainPath.endsWith('/') ? '' : '/'}${relativePath}`);
   }
 
@@ -357,7 +357,7 @@ export async function listTiddlerIndexFilesRecursively(directoryPath: string): P
         const name = entry.name.replace(/\/$/, '');
         if (name === '.git' || name === 'node_modules' || name === '.DS_Store' || name === 'output') continue;
         walkDirectory(entry);
-      } else if (entry instanceof File && (entry.name.endsWith('.tid') || entry.name.endsWith('.meta'))) {
+      } else if (entry instanceof File && (entry.name.endsWith('.tid') || entry.name.endsWith('.meta') || entry.name.endsWith('.json'))) {
         result.push(entry.uri);
       }
     }

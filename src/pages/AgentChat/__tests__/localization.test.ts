@@ -4,7 +4,7 @@ jest.mock('expo-localization', () => ({ getLocales: () => [{ languageCode: 'ja' 
 jest.mock('react-native', () => ({}));
 jest.mock('expo-file-system', () => ({
   Directory: jest.fn(() => ({ exists: true, create: jest.fn() })),
-  File: jest.fn(),
+  File: jest.fn(() => ({ exists: false, write: jest.fn() })),
   Paths: { document: { uri: '/tmp/doc/' }, cache: { uri: '/tmp/cache/' } },
 }));
 
@@ -12,6 +12,7 @@ import i18n, { supportedLanguages } from '../../../i18n';
 import en from '../../../i18n/localization/locales/en/translation.json';
 import ja from '../../../i18n/localization/locales/ja/translation.json';
 import zhCN from '../../../i18n/localization/locales/zh_CN/translation.json';
+import { useConfigStore } from '../../../store/config';
 
 describe('AgentChat localization coverage', () => {
   function flattenTranslation(value: unknown, prefix = '', output: Record<string, string> = {}): Record<string, string> {
@@ -37,6 +38,18 @@ describe('AgentChat localization coverage', () => {
     }
   });
 
+  it('preserves the current language when the device shortcut changes', () => {
+    const change = jest.spyOn(i18n, 'changeLanguage');
+    const previous = useConfigStore.getState().defaultConversationId;
+    try {
+      useConfigStore.setState({ defaultConversationId: 'chosen-chat' });
+      expect(change).not.toHaveBeenCalled();
+    } finally {
+      useConfigStore.setState({ defaultConversationId: previous });
+      change.mockRestore();
+    }
+  });
+
   it('registers Japanese resources in the runtime i18n instance', async () => {
     expect(supportedLanguages).toEqual(expect.arrayContaining([{ label: '日本語', value: 'ja' }]));
     await i18n.changeLanguage('ja');
@@ -51,6 +64,7 @@ describe('AgentChat localization coverage', () => {
     'Working',
     'CompletedWork',
     'ToolGroup',
+    'LoadedToolCalls',
     'ToolInput',
     'ToolResult',
     'ToolInputTruncated',
@@ -69,8 +83,7 @@ describe('AgentChat localization coverage', () => {
     'TimelineNavigation',
     'TimelineTurn',
     'TimelineCompacted',
-    'LoadEarlier',
-    'LoadLater',
+    'BackToLatest',
     'TimelineSeek',
     'TimelineClose',
     'NewMessages',
@@ -135,6 +148,20 @@ describe('AgentChat localization coverage', () => {
     });
 
     expect(instance.t('AgentChat.Attachment', { filename: 'report.png' })).toBe(expected);
+  });
+
+  it.each(
+    [
+      ['en', en, '7 loaded tool calls'],
+      ['zh_CN', zhCN, '已载入 7 次工具调用'],
+      ['ja', ja, '読み込み済みのツール呼び出し 7 回'],
+    ] as const,
+  )('%s distinguishes loaded tool counts from complete groups without a fallback', async (locale, translation, expected) => {
+    const instance = createInstance();
+    await instance.init({ fallbackLng: false, lng: locale, resources: { [locale]: { translation } } });
+    expect(instance.t('AgentChat.LoadedToolCalls', { count: 7 })).toBe(expected);
+    expect(instance.t('AgentChat.BackToLatest')).toBe({ en: 'Back to latest', zh_CN: '回到最新消息', ja: '最新のメッセージに戻る' }[locale]);
+    expect(instance.t('AgentChat.LoadedToolCalls', { count: 7 })).not.toBe(instance.t('AgentChat.ToolGroup', { steps: 7 }));
   });
 
   it('does not silently fall back to the English participant label', () => {

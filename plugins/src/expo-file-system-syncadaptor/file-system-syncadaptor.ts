@@ -56,10 +56,10 @@ function getMobileSyncerCapabilities(syncer: Syncer): MobileSyncerCapabilities |
     return undefined;
   }
   return {
-    getSyncedTiddlers: source => syncer.getSyncedTiddlers(source),
-    processTaskQueue: () => {
-      syncer.processTaskQueue();
-    },
+    // Capture the original methods before replacing them during boot. A forwarding
+    // closure would call the replacement (itself after restoration) recursively.
+    getSyncedTiddlers: syncer.getSyncedTiddlers.bind(syncer),
+    processTaskQueue: syncer.processTaskQueue.bind(syncer),
   };
 }
 

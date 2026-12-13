@@ -12,6 +12,7 @@ interface DeviceNetworkRuntimeService {
   configureCloud(config: Awaited<ReturnType<typeof loadCloudConfig>>): Promise<void>;
   scheduleCloudRecovery(reason: 'app-foreground'): void;
   start(): Promise<void>;
+  setConversationSyncActive(active: boolean): void;
 }
 
 export interface DeviceNetworkRuntimeDependencies {
@@ -25,18 +26,26 @@ export async function initializeDeviceNetworkRuntime(dependencies: DeviceNetwork
   const appState = dependencies.appState ?? AppState;
   const loadConfig = dependencies.loadConfig ?? loadCloudConfig;
   const service = dependencies.service ?? deviceNetworkService;
-  const cloudConfig = await loadConfig();
-  await service.configureCloud(cloudConfig);
-  await service.start();
-
   let previousState: AppStateStatus = appState.currentState;
   const subscription = appState.addEventListener('change', (nextState) => {
+    service.setConversationSyncActive(nextState === 'active');
     if (nextState === 'active' && previousState !== 'active') {
       service.scheduleCloudRecovery('app-foreground');
     }
     previousState = nextState;
   });
+  try {
+    const cloudConfig = await loadConfig();
+    await service.configureCloud(cloudConfig);
+    await service.start();
+  } catch (error) {
+    // Keep the lifecycle and retry loop installed if startup fails. A later
+    // successful start from settings must not require remounting the app.
+    console.warn('[DeviceNetworkService] initial startup failed', error);
+  }
+  service.setConversationSyncActive(appState.currentState === 'active');
   return () => {
+    service.setConversationSyncActive(false);
     subscription.remove();
   };
 }

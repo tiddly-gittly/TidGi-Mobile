@@ -1,0 +1,11 @@
+title: $:/plugins/linonetwo/expo-file-system-syncadaptor-ui/open-related-conversation
+tags: $:/tags/ViewToolbar
+caption: Related conversation
+description: Open the default conversation linked to this note
+
+\whitespace trim
+<$list filter="[all[current]has[memeloop-relatedChats]]">
+<$button message="tm-tidgi-open-related-conversation" param=<<currentTiddler>> class=<<tv-config-toolbar-class>>>
+<span>💬 </span><$list filter="[[$:/language]get[text]suffix[zh-Hans]]" emptyMessage="Open related conversation">打开关联对话</$list>
+</$button>
+</$list>

@@ -41,6 +41,7 @@ function runGit(cwd: string, arguments_: string[]): string {
 
 function initializeRepository(projectRoot: string): void {
   runGit(projectRoot, ['init']);
+  runGit(projectRoot, ['config', 'core.autocrlf', 'false']);
   runGit(projectRoot, ['config', 'user.email', 'test@tidgi.local']);
   runGit(projectRoot, ['config', 'user.name', 'TidGi Test']);
   runGit(projectRoot, ['add', '.']);

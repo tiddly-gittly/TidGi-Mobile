@@ -1,5 +1,6 @@
 import { Buffer } from 'buffer';
 import { assertConversationFullContentMessagePage, type ConversationReadCallOptions } from 'memeloop';
+import { lightweightToolListProjectionSql } from 'memeloop/mobile';
 import {
   type ConversationFullContentMessagePage,
   type ConversationMessageCursor,
@@ -132,7 +133,7 @@ export class MobileMessagePages {
         return;
       }
       const rows = await database.getAllAsync<MessageRow>(
-        `SELECT displayJson AS messageJson FROM messages
+        `SELECT ${lightweightToolListProjectionSql('displayJson')} AS messageJson FROM messages
          WHERE conversationId = ? AND visible = 1 AND messageId IN (${selectedIds.map(() => '?').join(', ')})
          ORDER BY ${readingForward ? CURSOR_ORDER : CURSOR_ORDER_DESC}`,
         [conversationId, ...selectedIds],

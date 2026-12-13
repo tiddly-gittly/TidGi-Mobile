@@ -13,6 +13,7 @@ export interface IHtmlSyncInfo {
 }
 
 export interface IHtmlImportQRCode extends IHtmlSyncInfo {
+  remoteSource?: IHtmlWorkspace['remoteSource'];
   tokenAuthHeaderName?: string;
   tokenAuthHeaderValue?: string;
 }
@@ -86,6 +87,7 @@ export async function importHtmlWorkspace(qrData: IHtmlImportQRCode, wikiName: s
     await FileSystemLegacy.writeAsStringAsync(added.htmlFileLocation, text);
     useWorkspaceStore.getState().update(added.id, {
       lastSync: Date.now(),
+      ...(qrData.remoteSource ? { remoteSource: qrData.remoteSource } : {}),
       remoteRevision: headers.get('X-TidGi-HTML-Revision') ?? qrData.revision,
     });
     return {

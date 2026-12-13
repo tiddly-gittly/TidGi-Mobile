@@ -22,11 +22,13 @@ import {
   type ConversationEvent,
   type ConversationMessageCursor,
 } from 'memeloop';
+import { ChatSyncEngine, type ChatSyncPeer } from 'memeloop/device-network/portable';
 import { runStorageConformance } from 'memeloop/testing';
 import { createHash } from 'node:crypto';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { MobileConversationDirectoryController } from '../../../pages/AgentChat/conversationDirectory';
 import { type AgentSqlDatabase, MOBILE_AGENT_DATABASE_NAME, MobileAgentStorage } from '..';
 import type { MobileAttachmentFileStore } from '../attachmentFileStore';
 
@@ -166,6 +168,30 @@ async function readAllMessagesForTest(current: MobileAgentStorage, conversationI
 }
 
 describe('MobileAgentStorage', () => {
+  it('publishes committed multi-conversation directory changes for existing and later sync events', async () => {
+    const current = new MobileAgentStorage(() => Promise.resolve(createTestDatabase()));
+    const changed = jest.fn();
+    const unsubscribe = current.observeConversationDirectory(changed);
+    const existing = ['main', 'project-a', 'project-b'].map((conversationId, index) => ({
+      ...message(`import-${index}`, 1),
+      conversationId,
+      originNodeId: 'isolated-desktop',
+    }));
+    await current.insertMessagesIfAbsent(existing);
+    expect(changed).toHaveBeenCalledTimes(1);
+    const directory = await current.listConversationsPage({ limit: 20, maxBytes: 256 * 1024 });
+    expect(directory.reset).toBe(false);
+    if (directory.reset) throw new Error('unexpected reset');
+    expect(directory.items.map(item => item.conversationId).sort()).toEqual(['main', 'project-a', 'project-b']);
+    await current.insertMessagesIfAbsent(existing);
+    expect(changed).toHaveBeenCalledTimes(1);
+    await current.insertMessagesIfAbsent([{ ...message('future-import', 1), conversationId: 'future', originNodeId: 'isolated-desktop' }]);
+    expect(changed).toHaveBeenCalledTimes(2);
+    unsubscribe();
+    await current.insertMessagesIfAbsent([{ ...message('after-unsubscribe', 1), conversationId: 'later' }]);
+    expect(changed).toHaveBeenCalledTimes(2);
+  });
+
   let database: AgentSqlDatabase;
 
   beforeEach(() => {
@@ -174,6 +200,54 @@ describe('MobileAgentStorage', () => {
   });
 
   const storage = () => new MobileAgentStorage(() => Promise.resolve(database));
+
+  it('reads one indexed tool result and parameters with bounded Unicode pages', async () => {
+    const current = storage();
+    const content = '漢🙂'.repeat(16000);
+    const source: ChatMessage = {
+      ...message('detail', 1, content),
+      role: 'tool',
+      parts: [{ type: 'tool-result', toolName: 'inspect', toolCallId: 'selected', parameters: { query: 'selected 漢🙂'.repeat(9000) }, result: content }],
+    };
+    await current.insertMessagesIfAbsent([source]);
+    const { conversationId, messageId, turnId, originNodeId, originSequence, timestamp, lamportClock } = source;
+    const request = { identity: { conversationId, messageId, turnId, originNodeId, originSequence, timestamp, lamportClock }, maxBytes: 32768, toolResult: true };
+    const first = await current.readMessageDetailPage(request);
+    expect(first?.truncated).toBe(true);
+    expect(Buffer.byteLength(JSON.stringify(first))).toBeLessThanOrEqual(32768);
+    const input = await current.readMessageDetailPage({ ...request, toolResult: false, toolInput: { name: 'inspect', callId: 'selected', index: 0 } });
+    expect(input?.text).toContain('query: selected 漢🙂');
+    let text = first!.text;
+    let cursor = first!.nextCursor;
+    while (cursor) {
+      const page = await current.readMessageDetailPage({ ...request, cursor });
+      text += page!.text;
+      cursor = page!.nextCursor;
+    }
+    expect(text).toBe(content);
+    expect(await current.readMessageDetailPage({ ...request, identity: { ...request.identity, conversationId: 'other' } })).toBeNull();
+    const small: ChatMessage = {
+      ...message('small', 2, 'ok'),
+      role: 'tool',
+      parts: [{ type: 'tool-result', toolName: 'inspect', toolCallId: 'small-call', parameters: { command: 'echo 🙂', nested: { enabled: true } }, result: 'ok' }],
+    };
+    await current.insertMessagesIfAbsent([small, { ...message('hidden', 3, content), hidden: true }]);
+    expect(await database.getAllAsync('SELECT messageId FROM message_display_details ORDER BY messageId')).toEqual([{ messageId: 'detail' }]);
+    const smallIdentity = {
+      conversationId: small.conversationId,
+      messageId: small.messageId,
+      turnId: small.turnId,
+      originNodeId: small.originNodeId,
+      originSequence: small.originSequence,
+      timestamp: small.timestamp,
+      lamportClock: small.lamportClock,
+    };
+    expect((await current.readMessageDetailPage({ identity: smallIdentity, maxBytes: 32768, toolInput: { name: 'inspect', callId: 'small-call', index: 0 } }))?.text).toBe(
+      'command: echo 🙂\nnested:\n  enabled: true',
+    );
+    await database.runAsync('DELETE FROM message_display_details WHERE messageId = ?', [messageId]);
+    expect((await current.readMessageDetailPage(request))?.text).toBe(first!.text);
+  });
 
   it('serializes concurrent chat snapshots and writes on the same native connection', async () => {
     const current = storage();
@@ -1042,12 +1116,12 @@ describe('MobileAgentStorage', () => {
     const page = await current.getMessagePage('conversation-1', { limit: 50, maxBytes: 256 * 1024 });
     if (page.reset) throw new Error('unexpected message-page reset');
     expect(page.items).toHaveLength(1);
-    expect(Buffer.byteLength(JSON.stringify(page.items[0]), 'utf8')).toBeLessThanOrEqual(252 * 1024);
+    expect(Buffer.byteLength(JSON.stringify(page.items[0]), 'utf8')).toBeLessThan(2048);
     expect(page.items[0]?.content.length).toBeLessThan(giant.length);
     expect(page.items[0]?.metadata).toMatchObject({
       displayTruncation: {
         truncated: true,
-        capability: 'export',
+        capability: 'detail',
         contentTruncated: true,
       },
     });
@@ -1559,7 +1633,7 @@ describe('MobileAgentStorage', () => {
     })).resolves.toMatchObject({ lamportClock: 1, originSequence: 1 });
   });
 
-  it('persists idempotent agent runs and applies state transitions with compare-and-set semantics', async () => {
+  it.each(['completed'] as const)('persists idempotent agent runs and applies %s transitions with compare-and-set semantics', async terminal => {
     const current = storage();
     const accepted: AgentRunRecord = {
       runId: 'run-1',
@@ -1588,7 +1662,7 @@ describe('MobileAgentStorage', () => {
     await expect(current.getByTurn('conversation-1', 'turn-1', 'desktop')).resolves.toEqual(running);
     await expect(current.listActive()).resolves.toEqual([running]);
 
-    const completed: AgentRunRecord = { ...running, state: 'completed', finishedAt: 3, updatedAt: 3 };
+    const completed: AgentRunRecord = { ...running, state: terminal, finishedAt: 3, updatedAt: 3 };
     await expect(current.transition(accepted.runId, ['running'], completed, { executionLease: lease })).resolves.toBe(true);
     await current.prune({ finishedBefore: 4, maxRecords: 100 });
     await expect(current.get(accepted.runId)).resolves.toBeUndefined();
@@ -2031,4 +2105,200 @@ describe('MobileAgentStorage', () => {
     expect(await current.getConversationMeta('failed-branch')).toBeNull();
     await expect(current.getPendingConversationBranchReplacement(input.targetConversationId)).resolves.toBeNull();
   });
+});
+
+import { readParticipantAvatar, storeParticipantAvatar } from '../../../pages/AgentChat/participantAvatar';
+it('synchronizes avatar references and hydrates late blobs without writing wiki data', async () => {
+  const files = new InMemoryAttachmentFiles();
+  const localDatabase = createTestDatabase();
+  const local = new MobileAgentStorage(() => Promise.resolve(localDatabase), undefined, files);
+  const remoteFiles = new InMemoryAttachmentFiles();
+  const remoteDatabase = createTestDatabase();
+  const remote = new MobileAgentStorage(() => Promise.resolve(remoteDatabase), undefined, remoteFiles);
+  await local.insertMessagesIfAbsent([message('avatar-root', 1)]);
+  const bytes = new Uint8Array([137, 80, 78, 71]);
+  await storeParticipantAvatar(local, 'conversation-1', 'phone', {
+    kind: 'source',
+    filename: 'avatar.png',
+    mimeType: 'image/png',
+    totalBytes: bytes.length,
+    readChunk: (offset, size) => Promise.resolve(bytes.slice(offset, offset + size)),
+  }, new AbortController().signal);
+  const metadata = (await local.getConversationMeta('conversation-1'))!;
+  expect(metadata.avatar?.contentHash).toMatch(/^sha256:/u);
+  expect(await readParticipantAvatar(local, metadata)).toEqual(expect.stringContaining('memory://objects/'));
+  await local.insertMessagesIfAbsent([message('after-avatar', 3)]);
+  expect((await local.getConversationMeta('conversation-1'))?.avatar).toEqual(metadata.avatar);
+  const page = await local.getConversationEventPage('conversation-1', { direction: 'forward', limit: 100 });
+  await remote.insertEventsIfAbsent(page.items);
+  const received = (await remote.getConversationMeta('conversation-1'))!;
+  expect(await readParticipantAvatar(remote, received)).toBeUndefined();
+  expect(await remote.conversationReferencesAttachment('conversation-1', metadata.avatar!.contentHash)).toBe(true);
+  const arrivals: string[] = [];
+  const release = remote.observeAttachmentArrival(hash => arrivals.push(hash));
+  const avatar = metadata.avatar;
+  if (!avatar) throw new Error('The uploaded avatar is missing from conversation metadata');
+  await remote.stageAttachmentChunk(avatar, 0, bytes);
+  await remote.commitStagedAttachment(avatar.contentHash);
+  expect(arrivals).toEqual([avatar.contentHash]);
+  expect(await readParticipantAvatar(remote, received)).toEqual(expect.stringContaining('memory://objects/'));
+  await remote.appendLocalEvent({
+    kind: 'metadataPatch',
+    conversationId: 'conversation-1',
+    eventId: 'clear-avatar',
+    originNodeId: 'remote',
+    timestamp: 10,
+    patch: { avatar: null },
+  });
+  expect(await readParticipantAvatar(remote, (await remote.getConversationMeta('conversation-1'))!)).toBeUndefined();
+  release();
+});
+
+it('reads final turn conclusions outside the selected Mobile timeline page', async () => {
+  const database = createTestDatabase();
+  const current = new MobileAgentStorage(() => Promise.resolve(database));
+  const messages: ChatMessage[] = Array.from(
+    { length: 6 },
+    (_, index) => ({
+      ...message(`conclusion-${index}`, index + 1, index === 5 ? '最终答复' : 'private tool payload'),
+      turnId: 'conclusion-0',
+      role: index === 0 ? 'user' : 'assistant',
+      ...(index > 0 && index < 5 ? { parts: [{ type: 'tool-call' as const, toolCallId: `call-${index}`, toolName: 'secret', arguments: {} }] } : {}),
+    }),
+  );
+  await current.insertMessagesIfAbsent(messages);
+  const first = await current.getConversationTimelinePage('conversation-1', { limit: 2, maxBytes: 65536, aroundEntryIndex: 0 });
+  if (first.reset) throw new Error('unexpected reset');
+  expect(first.items).toHaveLength(2);
+  expect(first.items.every(entry => entry.kind === 'message' && entry.turnConclusionPreview === '最终答复')).toBe(true);
+  expect(first.items.some(entry => entry.entryId === 'conclusion-5')).toBe(false);
+  await current.insertMessagesIfAbsent([{ ...message('conclusion-6', 7), turnId: 'conclusion-0', role: 'tool' }]);
+  const pending = await current.getConversationTimelinePage('conversation-1', { limit: 2, maxBytes: 65536, aroundEntryIndex: 0 });
+  if (pending.reset) throw new Error('unexpected reset');
+  expect(pending.items.every(entry => entry.kind === 'message' && entry.turnConclusionPreview === '')).toBe(true);
+});
+
+it('preserves independent short names through message projection and event sync', async () => {
+  const local = new MobileAgentStorage(() => Promise.resolve(createTestDatabase()));
+  const remote = new MobileAgentStorage(() => Promise.resolve(createTestDatabase()));
+  await local.appendLocalEvent({
+    kind: 'metadataPatch',
+    eventId: 'metadata:short-name',
+    conversationId: 'conversation-1',
+    originNodeId: 'local',
+    timestamp: 1,
+    patch: { title: 'Descriptive conversation title', shortName: 'Astra', definitionId: 'definition' },
+  });
+  await local.insertMessagesIfAbsent([message('after-identity', 3)]);
+  await local.insertMessagesIfAbsent([message('before-identity', 2)]);
+  expect(await local.getConversationMeta('conversation-1')).toMatchObject({ title: 'Descriptive conversation title', shortName: 'Astra' });
+  const page = await local.getConversationEventPage('conversation-1', { direction: 'forward', limit: 100 });
+  await remote.insertEventsIfAbsent(page.items);
+  expect(await remote.getConversationMeta('conversation-1')).toMatchObject({ title: 'Descriptive conversation title', shortName: 'Astra' });
+});
+
+it('reads legacy collapsed tool rows as metadata before crossing the native SQLite bridge', async () => {
+  const database = createTestDatabase();
+  const current = new MobileAgentStorage(() => Promise.resolve(database));
+  const body = 'private-result-'.repeat(2000);
+  await current.insertMessagesIfAbsent([{
+    ...message('legacy-tool', 1, body),
+    role: 'tool',
+    parts: [{ type: 'tool-result', toolName: 'inspect', toolCallId: 'call', result: body, parameters: { privateInput: 'secret' } }],
+  }]);
+  await database.runAsync(
+    "UPDATE messages SET displayJson = json_set(displayJson, '$.content', ?, '$.metadata.toolActivity[0].input', ?), displayBytes = 32000 WHERE messageId = ?",
+    [body, '{"privateInput":"secret"}', 'legacy-tool'],
+  );
+  const query = jest.spyOn(database, 'getAllAsync');
+  const page = await current.getMessagePage('conversation-1', { limit: 50, maxBytes: 256 * 1024 });
+  if (page.reset) throw new Error('unexpected reset');
+  expect(page.items[0].content).toBe('');
+  expect(JSON.stringify(page)).not.toContain('private-result');
+  expect(JSON.stringify(page)).not.toContain('privateInput');
+  const responses = await Promise.all(query.mock.results.map(result => result.value as Promise<Array<{ messageJson?: string }>>));
+  const projections = responses.flat().flatMap(row => row.messageJson ? [row.messageJson] : []);
+  expect(projections.length).toBeGreaterThan(0);
+  expect(projections.reduce((sum, value) => sum + Buffer.byteLength(value), 0)).toBeLessThan(2048);
+  query.mockRestore();
+});
+
+it('loads the 24th batch tool input from its own persisted result and original call', async () => {
+  const database = createTestDatabase();
+  const current = new MobileAgentStorage(() => Promise.resolve(database));
+  const calls = Array.from(
+    { length: 24 },
+    (_, index) => ({ type: 'tool-call' as const, toolName: 'inspect', toolCallId: `batch-call-${index + 1}`, arguments: { query: `argument-${index + 1}` } }),
+  );
+  await current.insertMessagesIfAbsent([
+    { ...message('batch', 1, ''), role: 'assistant', parts: calls },
+    ...calls.map((call, index): ChatMessage => ({
+      ...message(`batch-result-${index + 1}`, index + 2, `output-${index + 1}`),
+      turnId: 'batch',
+      role: 'tool',
+      parts: [{ type: 'tool-result', toolCallId: call.toolCallId, toolName: call.toolName, parameters: call.arguments, result: `output-${index + 1}` }],
+    })),
+  ]);
+  const page = await current.getMessagePage('conversation-1', { limit: 50, maxBytes: 256 * 1024 });
+  if (page.reset) throw new Error('unexpected reset');
+  expect(page.items.filter(item => item.role === 'tool')).toHaveLength(24);
+  const selected = page.items.find(item => item.messageId === 'batch-result-24')!;
+  expect(selected.metadata?.toolActivity).toMatchObject([{ name: 'inspect', callId: 'batch-call-24', inputTruncated: true }]);
+  const result = await current.readMessageDetailPage({ identity: selected, maxBytes: 32768, toolInput: { name: 'inspect', callId: 'batch-call-24', index: 0 } });
+  expect(result?.text).toBe('query: argument-24');
+  const original = await current.readMessageDetailPage({
+    identity: page.items.find(item => item.messageId === 'batch')!,
+    maxBytes: 32768,
+    toolInput: { name: 'inspect', callId: 'batch-call-24', index: 23 },
+  });
+  expect(original?.text).toBe(result?.text);
+});
+
+it('replicates existing and future conversations bidirectionally through real SQLite event stores into an open directory', async () => {
+  const source = new MobileAgentStorage(() => Promise.resolve(createTestDatabase()));
+  const destination = new MobileAgentStorage(() => Promise.resolve(createTestDatabase()));
+  const peer: ChatSyncPeer = {
+    nodeId: 'desktop-fixture',
+    exchangeVersionFrontierPage: async (offered, after, includeRemote, conversationIds) => {
+      const remotePage = includeRemote ? await source.getEventVersionFrontierPage({ limit: 128, after, conversationIds }) : { items: [] };
+      const known = await source.getEventVersionFrontiersForKeys(offered);
+      return {
+        remotePage,
+        missingForRemote: offered.flatMap(frontier => {
+          const current = known.find(item => item.conversationId === frontier.conversationId && item.originNodeId === frontier.originNodeId)?.maxContiguousOriginSequence ?? 0;
+          return current < frontier.maxContiguousOriginSequence
+            ? [{ conversationId: frontier.conversationId, originNodeId: frontier.originNodeId, fromExclusive: current, toInclusive: frontier.maxContiguousOriginSequence }]
+            : [];
+        }),
+      };
+    },
+    pullMissingEvents: async (conversationId, ranges, after) => {
+      const page = await source.getConversationEventPage(conversationId, { limit: 128, direction: 'forward', ranges, after });
+      return { items: page.items, ...(page.hasMoreAfter ? { nextCursor: page.endCursor } : {}) };
+    },
+    pushEvents: events => source.insertEventsIfAbsent(events),
+  };
+  const engine = new ChatSyncEngine({ nodeId: 'phone-fixture', storage: destination, peers: () => [peer], failOnMessageSyncError: true });
+  const directory = new MobileConversationDirectoryController(destination);
+  await directory.start();
+  const seed = async (store: MobileAgentStorage, conversationId: string, originNodeId: string) => {
+    await store.insertMessagesIfAbsent([{ ...message(conversationId + '-root', 1), conversationId, originNodeId }]);
+  };
+  try {
+    for (const id of ['main', 'secondary-a', 'secondary-b']) await seed(source, id, 'desktop-fixture');
+    await seed(destination, 'phone-existing', 'phone-fixture');
+    expect((await engine.syncOnce()).complete).toBe(true);
+    // Wait for the directory read queued by the committed event notification.
+    for (let index = 0; index < 100 && directory.getSnapshot().total !== 4; index++) await Promise.resolve();
+    expect(directory.getSnapshot().items.map(item => item.conversationId).sort()).toEqual(['main', 'phone-existing', 'secondary-a', 'secondary-b']);
+    await seed(source, 'desktop-future', 'desktop-fixture');
+    await seed(destination, 'phone-future', 'phone-fixture');
+    expect((await engine.syncOnce()).complete).toBe(true);
+    for (let index = 0; index < 100 && directory.getSnapshot().total !== 6; index++) await Promise.resolve();
+    expect(directory.getSnapshot().total).toBe(6);
+    const remoteDirectory = await source.listConversationsPage({ limit: 20, maxBytes: 256 * 1024 });
+    expect(remoteDirectory).toMatchObject({ total: 6 });
+  } finally {
+    directory.dispose();
+  }
 });

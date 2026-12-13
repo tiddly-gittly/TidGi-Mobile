@@ -7,6 +7,7 @@ import type {
   AgentModelConfig,
   AttachmentReference,
   ChatMessage,
+  ConversationInboxCoordinator,
   ConversationModelParameters,
   ILLMProvider,
   IToolRegistry,
@@ -19,19 +20,22 @@ import {
   agentRunErrorFromUnknown,
   AgentRunFailure,
   assertAgentModelConfig,
+  createAttachmentImageToolHost,
+  createConversationInboxCoordinator,
   createMemeLoopRuntime,
   getBuiltinLoopProfiles,
   GoalCoordinator,
+  isConversationInboxDisabled,
   prepareAgentExecutionModelRequest,
   resolveAgentLoopCapabilities,
   resolveAgentModelConfig,
 } from 'memeloop/mobile';
-import { EMBEDDED_MODEL_CATALOG } from 'memeloop/model-catalog';
 
 import { type MobileAgentStorage, mobileAgentStorage } from '../AgentStorageService';
 import { mobileSha256Hex } from '../MobileCryptoService';
 import { createSecureDurableId, type DurableIdFactory } from '../SecureIdService';
 import { initializeMobileGoalLifecycle } from './goalLifecycle';
+import { createMobileModelRegistry, type MobileModelRegistry, resolveMobileCatalogModel } from './modelRoutes';
 
 export interface SendMessageResult {
   messages: ChatMessage[];
@@ -151,6 +155,7 @@ export class MobileAgentLoopService {
   private shutdownPromise: Promise<void> | undefined;
   private shutdownCompleted = false;
   private goalLifecycle?: () => void;
+  private readonly inbox: ConversationInboxCoordinator;
   private goalInitialization?: Promise<void>;
 
   public constructor(
@@ -164,16 +169,12 @@ export class MobileAgentLoopService {
       wireModelId: 'test-model',
       providerId: llmProvider.name || 'test-provider',
     },
+    private readonly modelProviderRegistry?: MobileModelRegistry,
   ) {
     if (localNodeId.trim() === '') throw new Error('mobile_agent_local_peer_id_required');
     this.localNodeId = localNodeId.trim();
     this.idFactory = idFactory;
     if (llmProvider.name && modelRoute.providerId !== llmProvider.name) throw new Error('mobile_agent_provider_route_mismatch');
-    const providerConfig = {
-      providerId: modelRoute.providerId,
-      name: modelRoute.providerId,
-      models: [{ modelId: modelRoute.modelId, wireModelId: modelRoute.wireModelId, apiMode: modelRoute.apiMode }],
-    } as const;
     this.goals = new GoalCoordinator({
       store: storage.goals,
       executionNodeId: this.localNodeId,
@@ -185,30 +186,46 @@ export class MobileAgentLoopService {
       },
     });
     const context: AgentFrameworkContext = {
+      imageTools: createAttachmentImageToolHost({
+        storage: () => storage,
+        localNodeId: this.localNodeId,
+        createEventId: () => this.idFactory('mobile-avatar'),
+      }),
+      conversationInbox: createConversationInboxCoordinator({
+        localNodeId: this.localNodeId,
+        store: storage.inbox,
+        lifecycle: {
+          acceptsInbox: async conversationId => {
+            const meta = await storage.getConversationMeta(conversationId);
+            if (!meta) return false;
+            const definition = await context.resolveAgentDefinition?.(meta.definitionId, { conversationId });
+            return Boolean(
+              definition && !isConversationInboxDisabled(definition) && (await resolveAgentLoopCapabilities(context, { conversationId, definitionId: meta.definitionId })).inbox,
+            );
+          },
+          isBusy: conversationId => storage.hasActiveConversationRun(conversationId),
+          subscribe: (conversationId, onTerminal) =>
+            Promise.resolve(this.runtime.subscribeToUpdates(conversationId, update => {
+              if (update.type === 'agent-done' || update.type === 'agent-error' || update.type === 'cancelled') onTerminal();
+            })),
+          onError: error => {
+            console.warn('[MobileAgentLoop] Inbox wake failed', error);
+          },
+        },
+        wake: async (delivery, requestId) => {
+          const root = await storage.getMessageById(delivery.targetConversationId, requestId);
+          if (!root) throw new Error('conversation_inbox_wake_snapshot_missing');
+          await this.runtime.sendMessage({ conversationId: delivery.targetConversationId, message: root.content, requestId, requestPeerId: this.localNodeId, turnId: requestId });
+        },
+        storage,
+        canAccessConversation: async id => Boolean(await storage.getConversationMeta(id)),
+      }),
       goals: this.goals,
       storage,
-      todoStore: storage,
       localNodeId: this.localNodeId,
       llmProvider,
       defaultModelConfig: { providerId: modelRoute.providerId, modelId: modelRoute.modelId },
-      modelProviderRegistry: {
-        get: name => name === modelRoute.providerId ? llmProvider : undefined,
-        getConfig: name => name === modelRoute.providerId ? providerConfig : undefined,
-        list: () => [modelRoute.providerId],
-        listConfigs: () => [providerConfig],
-        resolve: (providerId, modelId) => {
-          if (providerId !== modelRoute.providerId || modelId !== modelRoute.modelId) {
-            throw new Error('mobile_agent_model_route_not_found');
-          }
-          return {
-            provider: llmProvider,
-            providerId,
-            modelId,
-            wireModelId: modelRoute.wireModelId,
-            apiMode: modelRoute.apiMode,
-          };
-        },
-      },
+      modelProviderRegistry: modelProviderRegistry ?? createMobileModelRegistry([{ provider: llmProvider, route: modelRoute }]),
       tools: createStubToolRegistry(),
       promptPlugins: new Map(),
       syncAdapters: [],
@@ -230,7 +247,6 @@ export class MobileAgentLoopService {
         }
       },
       agentToolLoop: {
-        maxIterations: 8,
         autoCompact: {
           recentTurnsToKeep: 32,
           maxTokens: 128_000,
@@ -273,6 +289,7 @@ export class MobileAgentLoopService {
         } as AgentInstanceModel;
       },
     };
+    this.inbox = context.conversationInbox as ConversationInboxCoordinator;
     this.frameworkContext = context;
     this.runtime = createMemeLoopRuntime(context, {
       idFactory: () => this.idFactory('mobile-agent-runtime'),
@@ -291,8 +308,16 @@ export class MobileAgentLoopService {
       console.warn('[MobileAgentLoop] Goal foreground recovery failed', error);
     }).then(dispose => {
       this.goalLifecycle = dispose;
-    });
+    }).then(() =>
+      this.inbox.restore(error => {
+        console.warn('[MobileAgentLoop] Inbox wake recovery failed', error);
+      })
+    );
     return this.goalInitialization;
+  }
+
+  public deliverConversationMention(input: Parameters<ConversationInboxCoordinator['deliverMention']>[0]): Promise<void> {
+    return this.inbox.deliverMention(input);
   }
 
   public preparePromptPreview(conversationId: string, inputText: string | undefined, signal: AbortSignal) {
@@ -302,7 +327,7 @@ export class MobileAgentLoopService {
   public async getConversationModelParameters(conversationId: string): Promise<ConversationModelParameters> {
     const meta = await this.storage.getConversationMeta(conversationId);
     if (!meta) throw new Error('mobile_conversation_not_found');
-    const definition = getBuiltinLoopProfiles().find(profile => profile.id === meta.definitionId);
+    const definition = getBuiltinLoopProfiles().find(profile => profile.id === meta.definitionId) ?? await this.storage.getAgentDefinition(meta.definitionId);
     if (!definition) throw new Error('mobile_agent_definition_not_found');
     const override = meta.instanceDelta?.modelConfig;
     if (override !== undefined) assertAgentModelConfig(override);
@@ -312,8 +337,9 @@ export class MobileAgentLoopService {
       hostDefault: this.frameworkContext.defaultModelConfig,
     });
     const route = this.frameworkContext.modelProviderRegistry?.resolve(selection.providerId, selection.modelId);
-    const provider = EMBEDDED_MODEL_CATALOG.providers.find(value => value.id === selection.providerId);
-    const model = provider?.models.find(value => value.id === (route?.wireModelId ?? selection.modelId));
+    const model = this.modelProviderRegistry?.getCatalogModel
+      ? this.modelProviderRegistry.getCatalogModel(selection.providerId, selection.modelId)
+      : resolveMobileCatalogModel(selection.providerId, route?.wireModelId ?? selection.modelId);
     return { selection, ...(model ? { model } : {}) };
   }
 
@@ -485,6 +511,19 @@ export class MobileAgentLoopService {
             turnId: userMessage.turnId,
           },
         }),
+      signal,
+    );
+  }
+
+  public async continueConversation(conversationId: string, requestId: string, signal?: AbortSignal): Promise<SendMessageResult> {
+    signal?.throwIfAborted();
+    const page = await this.storage.getMessagePage(conversationId, { limit: 1, maxBytes: 256 * 1024 });
+    if (page.reset || !page.items.length) throw new Error('conversation_continue_unavailable');
+    return this.executeRuntimeTurn(
+      conversationId,
+      page.items[0].turnId,
+      requestId,
+      () => this.runtime.continueConversation({ conversationId, requestId, requestPeerId: this.localNodeId }),
       signal,
     );
   }
@@ -724,6 +763,7 @@ export class MobileAgentLoopService {
       throw new AggregateError(failures, 'mobile_agent_shutdown_cancel_failed');
     }
 
+    this.inbox.dispose();
     await this.runtime.dispose();
     for (const unsubscribe of this.progressSubscriptions.values()) unsubscribe();
     this.progressSubscriptions.clear();

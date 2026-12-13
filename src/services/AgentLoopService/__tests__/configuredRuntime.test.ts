@@ -1,3 +1,4 @@
+import type { AISettings } from '../../ExternalAPIService/config';
 const mockListActive = jest.fn<Promise<{ items: Array<{ conversationId: string }> }>, [string]>();
 const mockLoadConfig = jest.fn<
   Promise<
@@ -12,21 +13,26 @@ const mockLoadConfig = jest.fn<
   >,
   []
 >();
+const mockLoadSettings = jest.fn<Promise<AISettings>, []>();
 const mockInitializeService = jest.fn<undefined, [string]>();
 const mockRuntimeConstructor = jest.fn<undefined, unknown[]>();
 const mockResponsesModel = jest.fn((modelId: string) => ({ modelId }));
 const mockChatModel = jest.fn((modelId: string) => ({ modelId }));
-const mockProviderFactory = jest.fn((options: unknown) => ({ name: 'configured-provider', options }));
+const mockProviderFactory = jest.fn((options: { name: string }) => ({ name: options.name, options }));
 
 jest.mock('@ai-sdk/openai', () => ({ createOpenAI: () => ({ responses: mockResponsesModel, chat: mockChatModel }) }));
 jest.mock('memeloop/mobile', () => ({
   AgentRunFailure: class extends Error {},
   createMissingProviderSettingAgentRunError: () => 'provider key required',
 }));
-jest.mock('memeloop/mobile/providers', () => ({ createFetchLLMProvider: (options: unknown) => mockProviderFactory(options) }));
+jest.mock('memeloop/mobile/providers', () => ({ createFetchLLMProvider: (options: { name: string }) => mockProviderFactory(options) }));
 jest.mock('../../AgentStorageService', () => ({ mobileAgentStorage: { goals: { listActive: (peerId: string) => mockListActive(peerId) } } }));
 jest.mock('../../DeviceNetworkService', () => ({ deviceNetworkService: { getLocalIdentity: () => Promise.resolve({ peerId: 'phone-peer' }) } }));
-jest.mock('../../ExternalAPIService/config', () => ({ loadExternalAPIConfig: () => mockLoadConfig() }));
+jest.mock('../../ExternalAPIService/config', () => ({ loadExternalAPIConfig: () => mockLoadConfig(), loadAISettings: () => mockLoadSettings() }));
+jest.mock(
+  '../../ModelCatalogService',
+  () => ({ loadCachedModelCatalog: () => Promise.resolve(jest.requireActual<typeof import('memeloop/model-catalog')>('memeloop/model-catalog').EMBEDDED_MODEL_CATALOG) }),
+);
 jest.mock('../../SecureIdService', () => ({ createSecureDurableId: () => 'test-id' }));
 jest.mock('..', () => ({
   MobileAgentLoopService: function(...arguments_: unknown[]) {
@@ -44,6 +50,17 @@ describe('configured mobile goal startup', () => {
   beforeEach(() => {
     jest.clearAllMocks();
     mockListActive.mockResolvedValue({ items: [] });
+    mockLoadSettings.mockResolvedValue({
+      version: 2,
+      providers: [{
+        id: 'configured-provider',
+        name: 'Configured',
+        apiKey: 'configured-key',
+        baseURL: 'https://provider.example/v1',
+        models: [{ id: 'selected-model', name: 'Selected', wireModelId: 'provider-model', apiMode: 'responses' }],
+      }],
+      defaultModel: { providerId: 'configured-provider', modelId: 'selected-model' },
+    });
     mockLoadConfig.mockResolvedValue({
       providerId: 'configured-provider',
       modelId: 'selected-model',
@@ -65,15 +82,7 @@ describe('configured mobile goal startup', () => {
     mockListActive.mockResolvedValue({ items: [{ conversationId: 'goal' }] });
     await restoreConfiguredMobileGoals();
     expect(mockInitializeService).toHaveBeenCalledTimes(1);
-    expect(JSON.parse(mockInitializeService.mock.calls[0][0])).toEqual([
-      'phone-peer',
-      'configured-provider',
-      'selected-model',
-      'provider-model',
-      'responses',
-      'https://provider.example/v1',
-      'configured-key',
-    ]);
+    expect(JSON.parse(mockInitializeService.mock.calls[0][0])).toEqual(['phone-peer', await mockLoadSettings()]);
     expect(mockRuntimeConstructor.mock.calls[0][1]).toBe('phone-peer');
     expect(mockRuntimeConstructor.mock.calls[0][4]).toEqual({
       apiMode: 'responses',
@@ -81,18 +90,69 @@ describe('configured mobile goal startup', () => {
       wireModelId: 'provider-model',
       providerId: 'configured-provider',
     });
-    const options = mockProviderFactory.mock.calls[0][0] as { createModel: (modelId?: string) => unknown };
+    const options = mockProviderFactory.mock.calls[0][0] as unknown as { createModel: (modelId?: string) => unknown };
     options.createModel();
     expect(mockResponsesModel).toHaveBeenCalledWith('provider-model');
     options.createModel('explicit-model');
     expect(mockResponsesModel).toHaveBeenCalledWith('explicit-model');
   });
 
+  it('routes old selections and mixed API modes independently of the new default', async () => {
+    const settings = await mockLoadSettings();
+    settings.providers[0].models.push({ id: 'old-model', name: 'Old', wireModelId: 'wire-old', apiMode: 'chat-completions' });
+    settings.providers.push({
+      id: 'other-provider',
+      name: 'Other',
+      baseURL: 'https://other.example/v1',
+      apiKey: 'other-key',
+      models: [{ id: 'selected-model', name: 'Other selected', wireModelId: 'wire-other', apiMode: 'responses' }],
+    });
+    await getConfiguredMobileAgentLoopService();
+    const registry = mockRuntimeConstructor.mock.calls[0][5] as import('memeloop/mobile').ProviderRegistryResolver;
+    expect(registry.list()).toEqual(['configured-provider', 'other-provider']);
+    const old = registry.resolve('configured-provider', 'old-model');
+    expect(old).toMatchObject({ modelId: 'old-model', wireModelId: 'wire-old', apiMode: 'chat-completions' });
+    const factory = (old.provider as unknown as { options: { createModel: () => unknown } }).options;
+    factory.createModel();
+    expect(mockChatModel).toHaveBeenCalledWith('wire-old');
+    expect(registry.resolve('other-provider', 'selected-model')).toMatchObject({ wireModelId: 'wire-other', apiMode: 'responses' });
+    expect(() => registry.resolve('configured-provider', 'wire-old')).toThrow('mobile_agent_model_route_not_found');
+    expect(() => registry.resolve('removed-provider', 'old-model')).toThrow('mobile_agent_model_route_not_found');
+    const firstIdentity = mockInitializeService.mock.calls[0][0];
+    settings.providers[1].apiKey = 'rotated-other-key';
+    await getConfiguredMobileAgentLoopService();
+    expect(mockInitializeService.mock.calls[1][0]).not.toBe(firstIdentity);
+  });
+
   it('retains pending goals until a provider is configured and reports missing configuration to direct chat calls', async () => {
     mockListActive.mockResolvedValue({ items: [{ conversationId: 'goal' }] });
     mockLoadConfig.mockResolvedValue(null);
+    mockLoadSettings.mockResolvedValue({ version: 2, providers: [] });
     await restoreConfiguredMobileGoals();
     expect(mockInitializeService).not.toHaveBeenCalled();
     await expect(getConfiguredMobileAgentLoopService()).rejects.toThrow('provider key required');
   });
+});
+
+it('preserves the selected catalog provider independently of generated account and model IDs', async () => {
+  const { EMBEDDED_MODEL_CATALOG } = jest.requireActual<typeof import('memeloop/model-catalog')>('memeloop/model-catalog');
+  const catalogProvider = EMBEDDED_MODEL_CATALOG.providers.find(provider => provider.models.some(model => model.reasoning));
+  expect(catalogProvider).toBeDefined();
+  const catalogModel = catalogProvider!.models.find(model => model.reasoning)!;
+  mockRuntimeConstructor.mockClear();
+  mockLoadSettings.mockResolvedValue({
+    version: 2,
+    providers: [{
+      id: 'provider-generated',
+      name: 'My account',
+      apiKey: 'secret',
+      baseURL: 'https://example.test/v1',
+      catalogProviderId: catalogProvider!.id,
+      models: [{ id: 'model-generated', name: 'My model', wireModelId: catalogModel.id, apiMode: 'responses' }],
+    }],
+    defaultModel: { providerId: 'provider-generated', modelId: 'model-generated' },
+  });
+  await getConfiguredMobileAgentLoopService();
+  const registry = mockRuntimeConstructor.mock.calls[0][5] as import('../modelRoutes').MobileModelRegistry;
+  expect(registry.getCatalogModel?.('provider-generated', 'model-generated')).toEqual(catalogModel);
 });

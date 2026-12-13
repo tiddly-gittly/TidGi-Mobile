@@ -1,0 +1,223 @@
+jest.mock('../lanDiscovery', () => ({ MobileLanDiscovery: jest.fn().mockImplementation(() => ({ start: jest.fn(), stop: jest.fn() })) }));
+import type { DeviceConnectionGrant, TrustedDeviceRecord } from 'memeloop/device-network';
+
+const mockValues = new Map<string, string>();
+const mockTrusted = new Map<string, TrustedDeviceRecord>();
+const mockCreateGrant = jest.fn<Promise<DeviceConnectionGrant>, [unknown]>();
+const mockSync = jest.fn(() => Promise.resolve({ ok: true, complete: true }));
+const mockRpc = jest.fn(() => Promise.resolve({ ok: true }));
+const mockStream = jest.fn(() => Promise.resolve({ stream: 'connected' }));
+const mockConnectPaired = jest.fn<Promise<{ peerId: string; multiaddrs: string[] }>, [string, unknown]>();
+const mockRequestPairing = jest.fn(() => Promise.resolve({ sessionId: 'pending', status: 'pending' }));
+const mockIdentity = {
+  peerId: 'phone',
+  publicKeyMultibase: 'public-phone',
+  privateKeyRef: 'libp2p-raw-seed',
+  privateKeyRawSeedBase64Url: 'seed-phone',
+  deviceName: 'Phone',
+  platform: 'mobile',
+  createdAt: 1,
+};
+
+jest.mock('expo-secure-store', () => ({
+  getItemAsync: (key: string) => Promise.resolve(mockValues.get(key) ?? null),
+  setItemAsync: (key: string, value: string) => {
+    mockValues.set(key, value);
+    return Promise.resolve();
+  },
+  deleteItemAsync: (key: string) => {
+    mockValues.delete(key);
+    return Promise.resolve();
+  },
+}));
+jest.mock('expo-crypto', () => ({ randomUUID: () => 'uuid' }));
+jest.mock('../../../store/workspace', () => ({ useWorkspaceStore: { getState: () => ({ workspaces: [] }) } }));
+jest.mock('../../AgentStorageService', () => ({ mobileAgentStorage: {} }));
+jest.mock('../cloudCoordinator', () => ({
+  createMobileCloudConnectionCoordinator: () => ({
+    start: () => Promise.resolve(),
+    stop: () => Promise.resolve(),
+    setConfiguration: () => Promise.resolve(),
+  }),
+}));
+jest.mock('memeloop/device-network', () => ({
+  ...jest.requireActual<typeof import('memeloop/device-network')>('memeloop/device-network'),
+  CloudDeviceFetchClient: jest.fn(() => ({ createConnectionGrant: (input: unknown) => mockCreateGrant(input) })),
+}));
+jest.mock('@memeloop/libp2p/browser', () => ({
+  createDeviceIdentity: () => Promise.resolve(mockIdentity),
+  signDeviceIdentityPayload: () => Promise.resolve('signature'),
+  CloudDeviceAuthorizer: jest.fn(),
+  Libp2pDeviceNetworkService: jest.fn(() => ({
+    start: () => Promise.resolve(),
+    stop: () => Promise.resolve(),
+    getTrustedDevice: (peerId: string) => mockTrusted.get(peerId),
+    listCloudDeviceAddressPeerIds: () => [],
+    syncWithDevice: mockSync,
+    sendRpc: mockRpc,
+    openStream: mockStream,
+    connectLocalPairedDevice: mockConnectPaired,
+    requestLocalPairing: mockRequestPairing,
+  })),
+}), { virtual: true });
+
+import { DeviceNetworkService } from '../index';
+
+function trusted(peerId: string, trustMode: TrustedDeviceRecord['trustMode']): TrustedDeviceRecord {
+  return { peerId, publicKeyMultibase: 'public-' + peerId, deviceName: peerId, platform: 'desktop', trustMode, createdAt: 1 };
+}
+function grant(expiresAt: number): DeviceConnectionGrant {
+  return {
+    issuer: 'memeloop-cloud',
+    accountId: 'test-account',
+    subjectPeerId: 'phone',
+    allowedPeerIds: ['cloud-peer'],
+    protocols: ['/memeloop/sync/2.0.0'],
+    conversationScope: { mode: 'all' },
+    definitionScope: { mode: 'none' },
+    rpcMethodScope: { mode: 'none' },
+    issuedAt: 1,
+    expiresAt,
+    signature: 'test-signature',
+  };
+}
+let service: DeviceNetworkService;
+beforeEach(() => {
+  jest.clearAllMocks();
+  mockValues.clear();
+  mockTrusted.clear();
+  mockCreateGrant.mockReset();
+  mockConnectPaired.mockReset();
+  service = new DeviceNetworkService();
+});
+afterEach(async () => {
+  await service.stop();
+  jest.restoreAllMocks();
+});
+async function configureCloud() {
+  await service.configureCloud({ cloudUrl: 'https://cloud.example.test', accessToken: 'synthetic-token' });
+  await service.start();
+}
+
+describe('outbound local and Cloud authorization parity', () => {
+  it('persists the successful paired route and retained LAN path without requesting another pairing or Cloud grant', async () => {
+    await configureCloud();
+    mockTrusted.set('desktop', trusted('desktop', 'local-pairing'));
+    const lan = '/ip4/192.168.1.8/tcp/9000/ws/p2p/desktop';
+    const tailnet = '/ip4/100.64.1.8/tcp/9000/ws/p2p/desktop';
+    mockValues.set('device_network_addresses_desktop', JSON.stringify([lan.replace('/p2p/desktop', '')]));
+    mockConnectPaired.mockResolvedValueOnce({ peerId: 'desktop', multiaddrs: [tailnet, lan] });
+    await service.connectDeviceAddress('desktop', { multiaddrs: [tailnet] });
+    expect(mockConnectPaired).toHaveBeenCalledWith('desktop', { multiaddrs: [tailnet], retainedMultiaddrs: [lan], signal: undefined });
+    expect(JSON.parse(mockValues.get('device_network_addresses_desktop')!)).toEqual([tailnet, lan]);
+    expect(mockRequestPairing).not.toHaveBeenCalled();
+    expect(mockCreateGrant).not.toHaveBeenCalled();
+    mockConnectPaired.mockRejectedValueOnce(new Error('route-unreachable'));
+    await expect(service.connectDeviceAddress('desktop', { multiaddrs: [lan] })).rejects.toThrow('route-unreachable');
+    expect(JSON.parse(mockValues.get('device_network_addresses_desktop')!)).toEqual([tailnet, lan]);
+  });
+
+  it.each(['unknown', 'cloud-account', 'revoked'] as const)('retains normal confirmation for %s address entry', async state => {
+    await service.start();
+    if (state !== 'unknown') {
+      mockTrusted.set('desktop', { ...trusted('desktop', state === 'cloud-account' ? 'cloud-account' : 'local-pairing'), ...(state === 'revoked' ? { revokedAt: 1 } : {}) });
+    }
+    const multiaddrs = ['/ip4/100.64.1.8/tcp/9000/ws/p2p/desktop'];
+    await service.connectDeviceAddress('desktop', { multiaddrs });
+    expect(mockRequestPairing).toHaveBeenCalledWith('desktop', { multiaddrs });
+    expect(mockConnectPaired).not.toHaveBeenCalled();
+    expect(mockValues.get('device_network_addresses_desktop')).toBeUndefined();
+  });
+  it('validates registered workspace calls before grant issuance and scopes grants to the selected method', async () => {
+    await configureCloud();
+    mockTrusted.set('cloud-peer', trusted('cloud-peer', 'cloud-account'));
+    await expect(service.sendRpc('cloud-peer', 'tidgi.workspaces.list', { version: 2 })).rejects.toThrow('workspace_rpc_invalid_request');
+    await expect(service.sendRpc('cloud-peer', 'tidgi.workspaces.unknown', {})).rejects.toThrow('rpc_method_not_found');
+    expect(mockCreateGrant).not.toHaveBeenCalled();
+    expect(mockRpc).not.toHaveBeenCalled();
+    mockCreateGrant.mockResolvedValueOnce(grant(Date.now() + 120_000));
+    await expect(service.sendRpc('cloud-peer', 'tidgi.workspaces.getImportData', { version: 1, workspaceId: 'wiki' })).resolves.toEqual({ ok: true });
+    expect(mockCreateGrant).toHaveBeenCalledWith({
+      subjectPeerId: 'phone',
+      allowedPeerIds: ['cloud-peer'],
+      protocols: ['/memeloop/rpc/2.0.0'],
+      rpcMethodScope: { mode: 'ids', ids: ['tidgi.workspaces.getImportData'] },
+      conversationScope: { mode: 'none' },
+      definitionScope: { mode: 'none' },
+    });
+  });
+  it('keeps locally paired sync, RPC and streams independent of a configured but unavailable Cloud', async () => {
+    await configureCloud();
+    mockTrusted.set('desktop', trusted('desktop', 'local-pairing'));
+    mockCreateGrant.mockRejectedValue(new Error('cloud-offline'));
+    const signal = new AbortController().signal;
+
+    await expect(service.syncWithDevice('desktop', { conversationIds: ['conversation'], signal })).resolves.toMatchObject({ ok: true });
+    await expect(service.sendRpc('desktop', 'memeloop.agent.getDefinitions', {}, { signal })).resolves.toEqual({ ok: true });
+    await expect(service.openStream('desktop', '/memeloop/sync/2.0.0', { signal })).resolves.toEqual({ stream: 'connected' });
+
+    expect(mockCreateGrant).not.toHaveBeenCalled();
+    expect(mockSync).toHaveBeenCalledWith('desktop', { conversationIds: ['conversation'], signal, presentedGrant: undefined });
+    expect(mockRpc).toHaveBeenCalledWith('desktop', 'memeloop.agent.getDefinitions', {}, { signal, presentedGrant: undefined });
+    expect(mockStream).toHaveBeenCalledWith('desktop', '/memeloop/sync/2.0.0', { signal, presentedGrant: undefined });
+  });
+
+  it.each(['sync', 'rpc', 'stream'] as const)('fails closed for Cloud-account %s when grant issuance fails', async operation => {
+    await configureCloud();
+    mockTrusted.set('cloud-peer', trusted('cloud-peer', 'cloud-account'));
+    const offline = new Error('cloud-offline');
+    mockCreateGrant.mockRejectedValue(offline);
+    const request = operation === 'sync'
+      ? service.syncWithDevice('cloud-peer')
+      : operation === 'rpc'
+      ? service.sendRpc('cloud-peer', 'memeloop.agent.getDefinitions', {})
+      : service.openStream('cloud-peer', '/memeloop/sync/2.0.0');
+    await expect(request).rejects.toMatchObject({ message: 'device_cloud_grant_unavailable:cloud-peer', cause: offline });
+    expect(mockCreateGrant).toHaveBeenCalledTimes(1);
+    expect(mockSync).not.toHaveBeenCalled();
+    expect(mockRpc).not.toHaveBeenCalled();
+    expect(mockStream).not.toHaveBeenCalled();
+  });
+
+  it('does not downgrade persisted Cloud-account trust when no Cloud client is configured', async () => {
+    await service.start();
+    mockTrusted.set('cloud-peer', trusted('cloud-peer', 'cloud-account'));
+    await expect(service.syncWithDevice('cloud-peer')).rejects.toThrow('device_cloud_grant_unavailable:cloud-peer');
+    expect(mockSync).not.toHaveBeenCalled();
+  });
+
+  it('passes a scoped, current Cloud grant and refreshes after expiry instead of falling back', async () => {
+    await configureCloud();
+    mockTrusted.set('cloud-peer', trusted('cloud-peer', 'cloud-account'));
+    const now = jest.spyOn(Date, 'now').mockReturnValue(1_000);
+    const signedGrant = { ...grant(61_000), conversationScope: { mode: 'ids' as const, ids: ['a', 'b'] } };
+    mockCreateGrant.mockResolvedValueOnce(signedGrant);
+    await service.syncWithDevice('cloud-peer', { conversationIds: ['b', 'a', 'a'] });
+    expect(mockCreateGrant).toHaveBeenCalledWith({
+      subjectPeerId: 'phone',
+      allowedPeerIds: ['cloud-peer'],
+      protocols: ['/memeloop/sync/2.0.0'],
+      conversationScope: { mode: 'ids', ids: ['a', 'b'] },
+      definitionScope: { mode: 'none' },
+      rpcMethodScope: { mode: 'none' },
+    });
+    expect(mockSync).toHaveBeenLastCalledWith('cloud-peer', { conversationIds: ['b', 'a', 'a'], presentedGrant: signedGrant });
+    now.mockReturnValue(62_000);
+    mockCreateGrant.mockRejectedValueOnce(new Error('cloud-offline'));
+    await expect(service.syncWithDevice('cloud-peer', { conversationIds: ['a', 'b'] })).rejects.toThrow('device_cloud_grant_unavailable');
+    expect(mockCreateGrant).toHaveBeenCalledTimes(2);
+    expect(mockSync).toHaveBeenCalledTimes(1);
+  });
+
+  it('checks current trust before reusing a cached grant when a peer is explicitly paired locally', async () => {
+    await configureCloud();
+    mockTrusted.set('cloud-peer', trusted('cloud-peer', 'cloud-account'));
+    mockCreateGrant.mockResolvedValueOnce(grant(Date.now() + 120_000));
+    await service.syncWithDevice('cloud-peer');
+    mockTrusted.set('cloud-peer', trusted('cloud-peer', 'local-pairing'));
+    mockCreateGrant.mockRejectedValue(new Error('cloud-offline'));
+    await service.syncWithDevice('cloud-peer');
+    expect(mockCreateGrant).toHaveBeenCalledTimes(1);
+    expect(mockSync).toHaveBeenLastCalledWith('cloud-peer', { presentedGrant: undefined });
+  });
+});

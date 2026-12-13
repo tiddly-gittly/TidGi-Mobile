@@ -1,3 +1,4 @@
+import { MESSAGE_DISPLAY_DETAIL_TABLE_SQL } from 'memeloop/mobile';
 import type { AgentSqlDatabase } from './storagePort';
 
 export async function initializeAgentDatabase(database: AgentSqlDatabase): Promise<AgentSqlDatabase> {
@@ -62,6 +63,8 @@ export async function initializeAgentDatabase(database: AgentSqlDatabase): Promi
     ) WHERE role = 'user' AND visible = 1;
     CREATE INDEX IF NOT EXISTS messages_conversation_role_cursor
       ON messages (conversationId, visible, role, timestamp, lamportClock, originNodeId, messageId);
+    CREATE INDEX IF NOT EXISTS messages_conversation_turn_cursor
+      ON messages (conversationId, turnId, visible, timestamp, lamportClock, originNodeId, messageId);
     CREATE INDEX IF NOT EXISTS messages_conversation_turn
       ON messages (conversationId, turnId, visible);
     CREATE UNIQUE INDEX IF NOT EXISTS messages_conversation_origin_sequence
@@ -229,5 +232,6 @@ export async function initializeAgentDatabase(database: AgentSqlDatabase): Promi
       expiresAt INTEGER NOT NULL
     );
   `);
+  await database.execAsync(MESSAGE_DISPLAY_DETAIL_TABLE_SQL);
   return database;
 }

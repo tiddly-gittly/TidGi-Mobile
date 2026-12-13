@@ -29,9 +29,12 @@ jest.mock('expo-crypto', () => {
 import Database from 'better-sqlite3';
 import type { AgentDefinition, ILLMProvider, PortableLlmRequest, PortableLlmStreamPart } from 'memeloop/mobile';
 
+import { createMobileAgentSessionClients } from '../../../pages/AgentChat/agentSessionClients';
+import { MobileRemoteExecutionAdapter } from '../../../pages/AgentChat/remoteExecutionAdapter';
 import { type AgentSqlDatabase, MobileAgentStorage } from '../../AgentStorageService';
 import { installMobileCrypto } from '../../MobileCryptoService';
 import { MobileAgentLoopService } from '..';
+import { createMobileModelRegistry } from '../modelRoutes';
 
 const openTestDatabases = new Set<Database.Database>();
 
@@ -78,11 +81,185 @@ function testDatabase(): AgentSqlDatabase {
 }
 
 describe('Mobile real MemeLoop runtime without WebCrypto', () => {
+  const nativeStructuredClone = globalThis.structuredClone;
+  beforeAll(() => {
+    // Node's native clone escapes Jest's VM realm. Restore plain-object/array
+    // prototypes to this realm while keeping native cloning and rejection semantics.
+    globalThis.structuredClone = <T>(value: T, options?: StructuredSerializeOptions): T => {
+      const cloned = nativeStructuredClone(value, options);
+      const visited = new WeakSet<object>();
+      const rehome = (item: unknown): void => {
+        if (!item || typeof item !== 'object' || visited.has(item)) return;
+        visited.add(item);
+        if (Array.isArray(item)) {
+          Object.setPrototypeOf(item, Array.prototype);
+          item.forEach(rehome);
+        } else if (Object.prototype.toString.call(item) === '[object Object]') {
+          Object.setPrototypeOf(item, Object.prototype);
+          Object.values(item).forEach(rehome);
+        }
+      };
+      rehome(cloned);
+      return cloned;
+    };
+  });
+  afterAll(() => {
+    globalThis.structuredClone = nativeStructuredClone;
+  });
   afterEach(() => {
     for (const connection of openTestDatabases) {
       if (connection.open) connection.close();
     }
     openTestDatabases.clear();
+  });
+
+  it('returns selected catalog capabilities for generated routes and custom compatible accounts', async () => {
+    const { EMBEDDED_MODEL_CATALOG } = jest.requireActual<typeof import('memeloop/model-catalog')>('memeloop/model-catalog');
+    const storage = new MobileAgentStorage(() => Promise.resolve(testDatabase()));
+    const model = { id: 'vendor/reasoning', name: 'Reasoning', reasoning: true, attachment: false, toolCall: true, reasoningEfforts: ['low', 'high'] as const, temperature: false };
+    const catalog = {
+      ...EMBEDDED_MODEL_CATALOG,
+      providers: [
+        { id: 'other-preset', name: 'Other', env: [], models: [{ ...model, reasoningEfforts: ['low'] as const }] },
+        { id: 'selected-preset', name: 'Selected', env: [], models: [model] },
+      ],
+    };
+    const route = { providerId: 'provider-generated', modelId: 'model-generated', wireModelId: model.id, apiMode: 'responses' as const };
+    const provider: ILLMProvider = { name: route.providerId, async *chat() {} };
+    const registry = createMobileModelRegistry([{ provider, route, catalogProviderId: 'selected-preset' }], catalog);
+    const service = new MobileAgentLoopService(provider, 'phone-peer', storage, namespace => namespace + ':catalog', route, registry);
+    try {
+      await storage.appendLocalEvent({
+        conversationId: 'catalog-parameters',
+        eventId: 'catalog-meta',
+        kind: 'metadataPatch',
+        originNodeId: 'phone-peer',
+        timestamp: 1,
+        patch: { definitionId: 'memeloop:general-assistant', isUserInitiated: true },
+      });
+      const parameters = await service.getConversationModelParameters('catalog-parameters');
+      expect(parameters).toMatchObject({ selection: { providerId: route.providerId, modelId: route.modelId }, model });
+      expect((await service.setConversationModelParameters('catalog-parameters', { ...parameters.selection, parameters: { reasoningEffort: 'high' } })).selection.parameters)
+        .toEqual({ reasoningEffort: 'high' });
+      const custom = createMobileModelRegistry([{ provider, route }], { ...catalog, providers: [catalog.providers[1]] });
+      expect(custom.getCatalogModel?.(route.providerId, route.modelId)).toEqual(model);
+    } finally {
+      await service.shutdown();
+    }
+  });
+
+  it('continues a completed persisted conversation through the real session adapter without another user root', async () => {
+    installMobileCrypto();
+    const database = testDatabase();
+    const storage = new MobileAgentStorage(() => Promise.resolve(database));
+    const conversationId = 'continue-completed';
+    await storage.appendLocalEvent({
+      eventId: 'continue-meta',
+      conversationId,
+      kind: 'metadataPatch',
+      originNodeId: 'phone-peer',
+      timestamp: 1,
+      patch: { definitionId: 'memeloop:general-assistant', title: conversationId },
+    });
+    let calls = 0;
+    const provider: ILLMProvider = {
+      name: 'continuation-provider',
+      async *chat() {
+        calls += 1;
+        yield Promise.resolve({ type: 'text-delta' as const, id: 'answer', text: `answer-${calls}` });
+        yield { type: 'finish', finishReason: 'stop' };
+      },
+    };
+    let sequence = 0;
+    const service = new MobileAgentLoopService(provider, 'phone-peer', storage, namespace => `${namespace}:continue-${++sequence}`);
+    const adapter = new MobileRemoteExecutionAdapter({
+      createId: () => `continue-${++sequence}`,
+      localPeerId: 'phone-peer',
+      storage,
+      getLocalLoopService: () => Promise.resolve(service),
+      getActiveLocalLoopService: () => service,
+      createRemoteClient: jest.fn(),
+      syncConversation: jest.fn(),
+    });
+    adapter.switchTarget(conversationId, { kind: 'local' });
+    const clients = createMobileAgentSessionClients(storage, {
+      cancel: async () => {},
+      delete: jest.fn(),
+      retry: jest.fn(),
+      send: jest.fn(),
+      continueConversation: (id, requestId, signal) => adapter.continueConversation(id, requestId, signal),
+      subscribeToTransientMessages: () => () => {},
+    });
+    try {
+      expect((await service.sendMessage(conversationId, 'first question')).state).toBe('completed');
+      await clients.conversationClient.continueConversation!(conversationId, 'continue-request');
+      expect(calls).toBe(2);
+      const page = await storage.getMessagePage(conversationId, { limit: 50, maxBytes: 262144 });
+      if (page.reset) throw new Error('unexpected reset');
+      expect(page.items.filter(message => message.role === 'user')).toHaveLength(1);
+      expect(page.items.some(message => message.content === 'answer-2')).toBe(true);
+      expect(new Set(page.items.map(message => message.turnId)).size).toBe(1);
+    } finally {
+      await adapter.dispose();
+      await service.shutdown();
+    }
+  });
+
+  it('uses reference roots for idle inbox wakes and defers busy delivery until completion', async () => {
+    installMobileCrypto();
+    const database = testDatabase();
+    const storage = new MobileAgentStorage(() => Promise.resolve(database));
+    for (const conversationId of ['inbox-source', 'inbox-target']) {
+      await storage.appendLocalEvent({
+        conversationId,
+        eventId: conversationId + '-meta',
+        kind: 'metadataPatch',
+        originNodeId: 'phone-peer',
+        timestamp: 1,
+        patch: { definitionId: 'memeloop:general-assistant', title: conversationId },
+      });
+    }
+    let release!: () => void;
+    const blocked = new Promise<void>(resolve => {
+      release = resolve;
+    });
+    const requests: PortableLlmRequest[] = [];
+    const provider: ILLMProvider = {
+      name: 'test-provider',
+      async *chat(request): AsyncIterable<PortableLlmStreamPart> {
+        requests.push(request);
+        if (requests.length === 1) await blocked;
+        yield { type: 'text-delta', id: 'answer', text: 'received' };
+        yield { type: 'finish', finishReason: 'stop' };
+      },
+    };
+    let sequence = 0;
+    const service = new MobileAgentLoopService(provider, 'phone-peer', storage, namespace => namespace + ':inbox-' + String(++sequence));
+    const input = { requestId: 'inbox-first', sourceConversationId: 'inbox-source', recipientConversationIds: ['inbox-target'], text: 'real source text' };
+    try {
+      await service.deliverConversationMention(input);
+      for (let attempt = 0; attempt < 100 && requests.length === 0; attempt++) await new Promise(resolve => setTimeout(resolve, 5));
+      expect(requests).toHaveLength(1);
+      expect(await storage.hasActiveConversationRun('inbox-target')).toBe(true);
+      await service.deliverConversationMention({ ...input, requestId: 'inbox-busy', text: 'arrived while busy' });
+      expect(requests).toHaveLength(1);
+      expect(await storage.inbox.listPending({ conversationId: 'inbox-target' })).toHaveLength(1);
+      const target = await storage.getMessagePage('inbox-target', { limit: 20, maxBytes: 262144 });
+      expect('items' in target && target.items.some(message => message.metadata?.conversationInbox && message.content === input.text)).toBe(true);
+      release();
+      for (let attempt = 0; attempt < 200; attempt++) {
+        if (requests.length >= 2 && !await storage.hasActiveConversationRun('inbox-target')) break;
+        await new Promise(resolve => setTimeout(resolve, 5));
+      }
+      expect(requests).toHaveLength(2);
+      expect(requests.every(request => request.conversationId === 'inbox-target')).toBe(true);
+      expect(JSON.stringify(requests)).not.toContain('Process newly delivered conversation inbox messages.');
+      await service.deliverConversationMention(input);
+      expect(requests).toHaveLength(2);
+    } finally {
+      release();
+      await service.shutdown();
+    }
   });
 
   it.each(['builtin', 'source'] as const)('preserves a SQLite-saved %s script reference and applies the native module boundary', async kind => {
@@ -254,6 +431,67 @@ describe('Mobile real MemeLoop runtime without WebCrypto', () => {
     }
   });
 
+  it('keeps persisted model selections executable after the default account changes', async () => {
+    installMobileCrypto();
+    const storage = new MobileAgentStorage(() => Promise.resolve(testDatabase()));
+    const requests: Array<{ adapter: string; request: PortableLlmRequest }> = [];
+    const bindings = [
+      { providerId: 'current-account', modelId: 'selected-model', wireModelId: 'new-wire', apiMode: 'responses' as const },
+      { providerId: 'old-account', modelId: 'selected-model', wireModelId: 'old-wire', apiMode: 'chat-completions' as const },
+      { providerId: 'old-account', modelId: 'reasoning-model', wireModelId: 'reasoning-wire', apiMode: 'responses' as const },
+    ].map(route => ({
+      route,
+      provider: {
+        name: route.providerId,
+        async *chat(request: PortableLlmRequest): AsyncIterable<PortableLlmStreamPart> {
+          await Promise.resolve();
+          requests.push({ adapter: route.wireModelId, request });
+          yield { type: 'text-delta', id: 'answer', text: 'done' };
+          yield { type: 'finish', finishReason: 'stop' };
+        },
+      },
+    }));
+    let sequence = 0;
+    const service = new MobileAgentLoopService(
+      bindings[0].provider,
+      'phone-peer',
+      storage,
+      namespace => `${namespace}:route-${++sequence}`,
+      bindings[0].route,
+      createMobileModelRegistry(bindings),
+    );
+    try {
+      for (const [index, { route }] of bindings.entries()) {
+        const conversationId = `persisted-route-${index}`;
+        const selection = { providerId: route.providerId, modelId: route.modelId, parameters: { temperature: 0.3 } };
+        await storage.appendLocalEvent({
+          conversationId,
+          eventId: `${conversationId}-meta`,
+          kind: 'metadataPatch',
+          originNodeId: 'phone-peer',
+          timestamp: 1,
+          patch: { definitionId: 'memeloop:general-assistant', isUserInitiated: true, ...(index === 0 ? {} : { instanceDelta: { modelConfig: selection } }) },
+        });
+        expect((await service.getConversationModelParameters(conversationId)).selection).toMatchObject({ providerId: route.providerId, modelId: route.modelId });
+        const preview = await service.preparePromptPreview(conversationId, 'preview', new AbortController().signal);
+        expect(preview.prepared.request).toMatchObject({ providerId: route.providerId, logicalModelId: route.modelId, wireModelId: route.wireModelId, apiMode: route.apiMode });
+        expect(await service.sendMessage(conversationId, 'continue existing work')).toMatchObject({ state: 'completed' });
+        expect(requests.at(-1)).toMatchObject({
+          adapter: route.wireModelId,
+          request: {
+            providerId: route.providerId,
+            logicalModelId: route.modelId,
+            wireModelId: route.wireModelId,
+            apiMode: route.apiMode,
+            ...(index === 0 ? {} : { temperature: 0.3 }),
+          },
+        });
+      }
+    } finally {
+      await service.shutdown();
+    }
+  });
+
   it('uses canonical conversation model and framework overrides in preview and actual execution', async () => {
     installMobileCrypto();
     const storage = new MobileAgentStorage(() => Promise.resolve(testDatabase()));
@@ -352,9 +590,9 @@ describe('Mobile real MemeLoop runtime without WebCrypto', () => {
           if (round % 2 === 1) {
             yield {
               type: 'tool-call',
-              toolCallId: `todo-${round}`,
-              toolName: 'todoWrite',
-              input: { action: 'list', priority: 'medium' },
+              toolCallId: `read-${round}`,
+              toolName: 'conversation_readMessages',
+              input: { conversationId: 'real-runtime-conversation', tail: 1 },
             };
             yield { type: 'finish', finishReason: 'tool-calls' };
             return;
@@ -378,7 +616,7 @@ describe('Mobile real MemeLoop runtime without WebCrypto', () => {
       }
       expect(sent).toMatchObject({ state: 'completed' });
       expect(sent.runId).not.toBe('');
-      expect(requests.slice(0, 2).some(request => JSON.stringify(request).includes('todoWrite'))).toBe(true);
+      expect(requests.slice(0, 2).some(request => JSON.stringify(request).includes('conversation_readMessages'))).toBe(true);
 
       const retried = await service.retryMessage('real-runtime-conversation', {
         retryTurnId: sent.turnId,

@@ -2,11 +2,10 @@ import { StackScreenProps } from '@react-navigation/stack';
 import React, { FC, useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Platform, SectionList } from 'react-native';
-import { Text, TextInput } from 'react-native-paper';
+import { List, TextInput, useTheme } from 'react-native-paper';
 import { styled } from 'styled-components/native';
 import { RootStackParameterList } from '../../App';
 import { PreferenceItem } from './components/PreferenceItem';
-import { ConfigFocusContext } from './focus';
 import { preferenceSections } from './schema/sections';
 import { PreferenceItemSchema } from './schema/types';
 
@@ -16,19 +15,14 @@ const PreferencesList = styled.SectionList`
   padding-top: 0px;
 ` as typeof SectionList;
 
-const TitleText = styled(Text)`
-  font-weight: bold;
-  padding: 10px;
-  text-align: center;
-`;
-
 const SearchBar = styled(TextInput)`
   margin: 8px;
   margin-bottom: 0;
 `;
 
-export const Config: FC<StackScreenProps<RootStackParameterList, 'Config'>> = ({ route }) => {
+export const Config: FC<StackScreenProps<RootStackParameterList, 'Config'>> = ({ route, navigation }) => {
   const { t } = useTranslation();
+  const theme = useTheme();
   const [searchQuery, setSearchQuery] = useState('');
   const listReference = useRef<SectionList<PreferenceItemSchema>>(null);
 
@@ -76,35 +70,41 @@ export const Config: FC<StackScreenProps<RootStackParameterList, 'Config'>> = ({
   }, [route.params?.focusItem, visibleSections]);
 
   return (
-    <ConfigFocusContext.Provider value={{ item: route.params?.focusItem, field: route.params?.focusField }}>
-      <PreferencesList
-        ref={listReference}
-        testID='config-screen'
-        sections={visibleSections}
-        keyExtractor={(item) => (item as { key: string }).key}
-        ListHeaderComponent={
-          <SearchBar
-            mode='outlined'
-            dense
-            placeholder={t('Preference.SearchSettings')}
-            value={searchQuery}
-            onChangeText={setSearchQuery}
-            left={<TextInput.Icon icon='magnify' />}
-            right={searchQuery
-              ? (
-                <TextInput.Icon
-                  icon='close'
-                  onPress={() => {
-                    setSearchQuery('');
-                  }}
-                />
-              )
-              : null}
-          />
-        }
-        renderSectionHeader={({ section: { title } }) => <TitleText variant='headlineLarge'>{title}</TitleText>}
-        renderItem={({ item }: { item: PreferenceItemSchema }) => <PreferenceItem item={item} />}
-      />
-    </ConfigFocusContext.Provider>
+    <PreferencesList
+      ref={listReference}
+      testID='config-screen'
+      keyboardShouldPersistTaps='handled'
+      sections={visibleSections}
+      keyExtractor={(item) => (item as { key: string }).key}
+      ListHeaderComponent={
+        <SearchBar
+          mode='outlined'
+          dense
+          placeholder={t('Preference.SearchSettings')}
+          value={searchQuery}
+          onChangeText={setSearchQuery}
+          left={<TextInput.Icon icon='magnify' />}
+          right={searchQuery
+            ? (
+              <TextInput.Icon
+                icon='close'
+                onPress={() => {
+                  setSearchQuery('');
+                }}
+              />
+            )
+            : null}
+        />
+      }
+      renderSectionHeader={({ section: { title } }) => <List.Subheader style={{ backgroundColor: theme.colors.background }}>{title}</List.Subheader>}
+      renderItem={({ item }: { item: PreferenceItemSchema }) => (
+        <PreferenceItem
+          item={item}
+          onOpenPage={page => {
+            navigation.navigate('ConfigDetail', { page });
+          }}
+        />
+      )}
+    />
   );
 };

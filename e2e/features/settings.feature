@@ -68,8 +68,31 @@ Feature: Settings - verify preference screens read and write correctly
   # ── MemeLoop device network ────────────────────────────────────────────────
 
   @settings-device-network
-  Scenario: Expose the signed pairing and QR scanner entry points
+  Scenario: Open device settings and expose supported pairing entry points
     When I scroll down to "设备网络"
-    Then I should see the local MemeLoop device identity
-    And I should see the signed MemeLoop pairing invite action
+    And I tap the "设备网络" settings entry
+    Then I should see the settings "device-network" detail screen
     And I should see the MemeLoop pairing scanner entry
+    When I open the MemeLoop paste invite form
+    Then I should see the MemeLoop paste invite input
+    When I return to the MemeLoop connection choices
+    Then I should see the MemeLoop pairing scanner entry
+    When I open advanced MemeLoop device settings
+    Then I should see the local MemeLoop device identity
+    And I should see the MemeLoop pairing availability
+
+  @settings-navigation
+  Scenario Outline: Dedicated settings pages return to the settings home
+    When I scroll down to "<label>"
+    And I tap the "<label>" settings entry
+    Then I should see the settings "<page>" detail screen
+    When I press back
+    Then I should see the settings screen
+    When I press back
+    Then I should see the main menu screen
+
+    Examples:
+      | label | page |
+      | 设备网络 | device-network |
+      | AI词元提供商 | external-api |
+      | 模型配置 | models |
