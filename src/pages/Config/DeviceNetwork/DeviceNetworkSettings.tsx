@@ -4,7 +4,7 @@ import type { Device, PairingSession } from 'memeloop';
 import React, { useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Alert, Linking, StyleSheet, View } from 'react-native';
-import { ActivityIndicator, Button, Divider, Text, TextInput, useTheme } from 'react-native-paper';
+import { ActivityIndicator, Button, Divider, Switch, Text, TextInput, useTheme } from 'react-native-paper';
 import QRCode from 'react-native-qrcode-svg';
 import { ConversationDefaultSettings } from './ConversationDefaultSettings';
 
@@ -41,6 +41,8 @@ export function DeviceNetworkSettings() {
   const [busy, setBusy] = useState<string>();
   const [errorKey, setErrorKey] = useState<string>();
   const [notice, setNotice] = useState<string>();
+  const [sharing, setSharing] = useState<Record<string, boolean>>({});
+  const [pairingConsent, setPairingConsent] = useState<Record<string, boolean>>({});
   const actionInFlight = useRef(false);
   const mounted = useRef(false);
 
@@ -88,6 +90,37 @@ export function DeviceNetworkSettings() {
   const sessions = network.pairingSessions.filter(session => session.status === 'pending');
   const trustedDevices = network.devices.filter(device => device.trusted === true);
   const pendingPeers = new Set(sessions.map(session => session.remotePeerId));
+  const pairedIds = JSON.stringify(trustedDevices.filter(device => device.trustMode === 'local-pairing').map(device => device.peerId).sort());
+  useEffect(() => {
+    let current = true;
+    const peers = JSON.parse(pairedIds) as string[];
+    void Promise.all(peers.map(async peerId => [peerId, await deviceNetworkService.isModelSharingEnabled(peerId)] as const)).then(entries => {
+      if (current) setSharing(Object.fromEntries(entries));
+    }).catch(() => {
+      if (current) setErrorKey('DeviceNetwork.ErrorSettings');
+    });
+    return () => {
+      current = false;
+    };
+  }, [pairedIds, busy]);
+
+  function shareSwitch(id: string, value: boolean | undefined, onChange: (enabled: boolean) => void) {
+    return (
+      <View style={styles.deviceHeader}>
+        <View style={styles.deviceName}>
+          <Text variant='bodyMedium'>{t('DeviceNetwork.ShareModels')}</Text>
+          <Text variant='bodySmall' style={{ color: theme.colors.onSurfaceVariant }}>{t('DeviceNetwork.ShareModelsHint')}</Text>
+        </View>
+        <Switch
+          testID={`share-models-${id}`}
+          accessibilityLabel={t('DeviceNetwork.ShareModels')}
+          disabled={disabled || value === undefined}
+          value={value ?? false}
+          onValueChange={onChange}
+        />
+      </View>
+    );
+  }
 
   function renderSession(session: PairingSession) {
     return (
@@ -96,6 +129,9 @@ export function DeviceNetworkSettings() {
         <Text>{t(`DeviceNetwork.Direction.${session.direction}`)}</Text>
         <Text selectable variant='headlineMedium' style={styles.code}>{session.confirmCode.replace(/^(\d{3})(\d{3})$/u, '$1 $2')}</Text>
         <Text>{t('DeviceNetwork.CompareCodes')}</Text>
+        {shareSwitch(session.sessionId, pairingConsent[session.sessionId] ?? false, enabled => {
+          setPairingConsent(current => ({ ...current, [session.sessionId]: enabled }));
+        })}
         <View style={styles.actions}>
           <Button
             mode='contained'
@@ -103,6 +139,7 @@ export function DeviceNetworkSettings() {
             onPress={() => {
               void runAction('accept', async () => {
                 await network.acceptPairing(session.sessionId);
+                if (pairingConsent[session.sessionId]) await deviceNetworkService.setModelSharing(session.remotePeerId, true);
                 if (mounted.current) setNotice('DeviceNetwork.AcceptedLocally');
               });
             }}
@@ -148,6 +185,9 @@ export function DeviceNetworkSettings() {
             </Button>
           )}
         </View>
+        {!details && device.trusted && device.trustMode === 'local-pairing' && shareSwitch(device.peerId, sharing[device.peerId], enabled => {
+          void runAction('model-sharing', () => deviceNetworkService.setModelSharing(device.peerId, enabled));
+        })}
         {details && <Text selectable>{device.peerId}</Text>}
         {(details || canPair) && (
           <View style={styles.actions}>

@@ -30,6 +30,7 @@ import Database from 'better-sqlite3';
 import type { AgentDefinition, ILLMProvider, PortableLlmRequest, PortableLlmStreamPart } from 'memeloop/mobile';
 
 import { createMobileAgentSessionClients } from '../../../pages/AgentChat/agentSessionClients';
+import { saveConversationModel } from '../../../pages/AgentChat/conversationModels';
 import { MobileRemoteExecutionAdapter } from '../../../pages/AgentChat/remoteExecutionAdapter';
 import { type AgentSqlDatabase, MobileAgentStorage } from '../../AgentStorageService';
 import { installMobileCrypto } from '../../MobileCryptoService';
@@ -112,6 +113,57 @@ describe('Mobile real MemeLoop runtime without WebCrypto', () => {
       if (connection.open) connection.close();
     }
     openTestDatabases.clear();
+  });
+
+  it('runs with only a paired model, keeps its owner across parameter edits and fails closed after revocation', async () => {
+    installMobileCrypto();
+    const storage = new MobileAgentStorage(() => Promise.resolve(testDatabase()));
+    const conversationId = 'shared-model';
+    const selection = { ownerPeerId: 'desktop', providerId: 'shared', modelId: 'model' };
+    const local = { name: 'unconfigured', chat: jest.fn() };
+    const requests: PortableLlmRequest[] = [];
+    const remote: ILLMProvider = {
+      name: 'shared',
+      async *chat(request) {
+        await Promise.resolve();
+        requests.push(request);
+        yield { type: 'text-delta', id: 'answer', text: 'done' };
+        yield { type: 'finish', finishReason: 'stop' };
+      },
+    };
+    let allowed = true;
+    let sequence = 0;
+    const service = new MobileAgentLoopService(local, 'phone', storage, namespace => `${namespace}-${++sequence}`, null, createMobileModelRegistry([]), {
+      resolvePeerModelRoute: config => {
+        if (!allowed) return Promise.reject(new Error('revoked'));
+        return Promise.resolve({ ...config, parameters: config.parameters ?? {}, remote: true, apiMode: 'chat-completions', wireModelId: 'wire', provider: remote });
+      },
+    });
+    try {
+      await storage.appendLocalEvent({
+        conversationId,
+        kind: 'metadataPatch',
+        eventId: 'initial-meta',
+        timestamp: 1,
+        originNodeId: 'phone',
+        patch: { definitionId: 'memeloop:general-assistant', executionPeerId: 'phone', isUserInitiated: true, instanceDelta: { agentFrameworkConfig: { prompts: [] } } },
+      });
+      await saveConversationModel(storage, conversationId, 'phone', selection, 'select-peer');
+      await service.setConversationModelParameters(conversationId, { ...selection, parameters: { temperature: 0.4 } });
+      expect(await storage.getConversationMeta(conversationId)).toMatchObject({
+        executionPeerId: 'phone',
+        instanceDelta: { agentFrameworkConfig: { prompts: [] }, modelConfig: { ...selection, parameters: { temperature: 0.4 } } },
+      });
+      await expect(service.setConversationModelParameters(conversationId, { ...selection, ownerPeerId: 'other' })).rejects.toThrow('conversation_model_changed');
+      const result = await service.sendMessage(conversationId, 'Hello');
+      expect(result.error).toBeUndefined();
+      expect(requests).toHaveLength(1);
+      allowed = false;
+      await expect(service.getConversationModelParameters(conversationId)).rejects.toThrow('revoked');
+      expect(local.chat).not.toHaveBeenCalled();
+    } finally {
+      await service.shutdown();
+    }
   });
 
   it('returns selected catalog capabilities for generated routes and custom compatible accounts', async () => {

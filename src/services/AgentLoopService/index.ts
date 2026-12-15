@@ -30,6 +30,7 @@ import {
   resolveAgentLoopCapabilities,
   resolveAgentModelConfig,
   resolveAgentModelRoute,
+  sameModelSelection,
 } from 'memeloop/mobile';
 
 import { type MobileAgentStorage, mobileAgentStorage } from '../AgentStorageService';
@@ -48,12 +49,14 @@ export interface SendMessageResult {
 }
 
 export interface RetryMessageOptions {
+  modelConfig?: AgentModelConfig;
   newTurnId: string;
   requestId: string;
   retryTurnId: string;
 }
 
 export interface PreparedMobileAgentExecution {
+  modelConfig?: AgentModelConfig;
   attachment?: AttachmentReference;
   conversationId: string;
   definitionId: string;
@@ -165,19 +168,19 @@ export class MobileAgentLoopService {
     localNodeId: string,
     private readonly storage: MobileAgentStorage = mobileAgentStorage,
     idFactory: DurableIdFactory = createSecureDurableId,
-    modelRoute: MobileAgentModelRoute = {
+    modelRoute: MobileAgentModelRoute | null = {
       apiMode: 'chat-completions',
       modelId: 'test-model',
       wireModelId: 'test-model',
       providerId: llmProvider.name || 'test-provider',
     },
     private readonly modelProviderRegistry?: MobileModelRegistry,
-    workflow?: Pick<AgentFrameworkContext, 'getWorkflowSettings'> & { getSmallModel?: () => AgentModelConfig | undefined },
+    workflow?: Pick<AgentFrameworkContext, 'getWorkflowSettings' | 'resolvePeerModelRoute'> & { getSmallModel?: () => AgentModelConfig | undefined },
   ) {
     if (localNodeId.trim() === '') throw new Error('mobile_agent_local_peer_id_required');
     this.localNodeId = localNodeId.trim();
     this.idFactory = idFactory;
-    if (llmProvider.name && modelRoute.providerId !== llmProvider.name) throw new Error('mobile_agent_provider_route_mismatch');
+    if (modelRoute && llmProvider.name && modelRoute.providerId !== llmProvider.name) throw new Error('mobile_agent_provider_route_mismatch');
     this.goals = new GoalCoordinator({
       store: storage.goals,
       executionNodeId: this.localNodeId,
@@ -227,17 +230,24 @@ export class MobileAgentLoopService {
       storage,
       localNodeId: this.localNodeId,
       llmProvider,
-      defaultModelConfig: { providerId: modelRoute.providerId, modelId: modelRoute.modelId },
+      defaultModelConfig: modelRoute ? { providerId: modelRoute.providerId, modelId: modelRoute.modelId, ownerPeerId: this.localNodeId } : undefined,
+      resolvePeerModelRoute: workflow?.resolvePeerModelRoute,
       getWorkflowSettings: workflow?.getWorkflowSettings,
-      resolveSmallModelRoute: () => {
+      resolveSmallModelRoute: async () => {
         const registry = context.modelProviderRegistry!;
         const selection = workflow?.getSmallModel?.();
-        if (selection && registry.getConfig(selection.providerId)?.models.some(model => model.modelId === selection.modelId)) {
-          return Promise.resolve(resolveAgentModelRoute(registry, selection));
+        if (selection?.ownerPeerId && selection.ownerPeerId !== this.localNodeId) {
+          const remote = await context.resolvePeerModelRoute?.(selection);
+          if (!remote) throw new Error('peer_model_route_unavailable');
+          return remote;
         }
-        return Promise.resolve(resolveAgentModelRoute(registry, context.defaultModelConfig!));
+        if (selection && registry.getConfig(selection.providerId)?.models.some(model => model.modelId === selection.modelId)) {
+          return resolveAgentModelRoute(registry, selection);
+        }
+        if (!context.defaultModelConfig) throw new Error('mobile_agent_model_route_not_found');
+        return resolveAgentModelRoute(registry, context.defaultModelConfig);
       },
-      modelProviderRegistry: modelProviderRegistry ?? createMobileModelRegistry([{ provider: llmProvider, route: modelRoute }]),
+      modelProviderRegistry: modelProviderRegistry ?? createMobileModelRegistry(modelRoute ? [{ provider: llmProvider, route: modelRoute }] : []),
       tools: createStubToolRegistry(),
       promptPlugins: new Map(),
       syncAdapters: [],
@@ -340,14 +350,19 @@ export class MobileAgentLoopService {
     const meta = await this.storage.getConversationMeta(conversationId);
     if (!meta) throw new Error('mobile_conversation_not_found');
     const definition = getBuiltinLoopProfiles().find(profile => profile.id === meta.definitionId) ?? await this.storage.getAgentDefinition(meta.definitionId);
-    if (!definition) throw new Error('mobile_agent_definition_not_found');
     const override = meta.instanceDelta?.modelConfig;
     if (override !== undefined) assertAgentModelConfig(override);
+    if (!definition && !override) throw new Error('mobile_agent_definition_not_found');
     const selection = resolveAgentModelConfig({
-      definition,
+      definition: definition ?? {},
       instanceDelta: override === undefined ? undefined : { modelConfig: override },
       hostDefault: this.frameworkContext.defaultModelConfig,
     });
+    if (selection.ownerPeerId && selection.ownerPeerId !== this.localNodeId) {
+      const route = await this.frameworkContext.resolvePeerModelRoute?.(selection);
+      if (!route) throw new Error('peer_model_route_unavailable');
+      return { selection, model: resolveMobileCatalogModel(selection.providerId, route.wireModelId) };
+    }
     const route = this.frameworkContext.modelProviderRegistry?.resolve(selection.providerId, selection.modelId);
     const model = this.modelProviderRegistry?.getCatalogModel
       ? this.modelProviderRegistry.getCatalogModel(selection.providerId, selection.modelId)
@@ -358,9 +373,15 @@ export class MobileAgentLoopService {
   public async setConversationModelParameters(conversationId: string, selection: AgentModelConfig): Promise<ConversationModelParameters> {
     assertAgentModelConfig(selection);
     const current = await this.getConversationModelParameters(conversationId);
-    if (current.selection.providerId !== selection.providerId || current.selection.modelId !== selection.modelId) throw new Error('conversation_model_changed');
+    if (!selection.ownerPeerId && current.selection.ownerPeerId === this.localNodeId) selection = { ...selection, ownerPeerId: this.localNodeId };
+    if (!sameModelSelection(current.selection, selection)) throw new Error('conversation_model_changed');
     const meta = await this.storage.getConversationMeta(conversationId);
     if (!meta) throw new Error('mobile_conversation_not_found');
+    const latest = meta.instanceDelta?.modelConfig;
+    if (latest !== undefined) {
+      assertAgentModelConfig(latest);
+      if (!sameModelSelection(current.selection, latest)) throw new Error('conversation_model_changed');
+    }
     await this.storage.appendLocalEvent({
       kind: 'metadataPatch',
       conversationId,
@@ -510,6 +531,7 @@ export class MobileAgentLoopService {
       input.requestId,
       () =>
         this.runtime.sendMessage({
+          ...(input.modelConfig && { modelConfig: input.modelConfig }),
           conversationId: input.conversationId,
           message: input.message,
           ...(input.sendMode === undefined ? {} : { sendMode: input.sendMode }),
@@ -532,7 +554,7 @@ export class MobileAgentLoopService {
     );
   }
 
-  public async continueConversation(conversationId: string, requestId: string, signal?: AbortSignal): Promise<SendMessageResult> {
+  public async continueConversation(conversationId: string, requestId: string, signal?: AbortSignal, modelConfig?: AgentModelConfig): Promise<SendMessageResult> {
     signal?.throwIfAborted();
     const page = await this.storage.getMessagePage(conversationId, { limit: 1, maxBytes: 256 * 1024 });
     if (page.reset || !page.items.length) throw new Error('conversation_continue_unavailable');
@@ -540,7 +562,7 @@ export class MobileAgentLoopService {
       conversationId,
       page.items[0].turnId,
       requestId,
-      () => this.runtime.continueConversation({ conversationId, requestId, requestPeerId: this.localNodeId }),
+      () => this.runtime.continueConversation({ conversationId, requestId, requestPeerId: this.localNodeId, ...(modelConfig && { modelConfig }) }),
       signal,
     );
   }
@@ -563,6 +585,7 @@ export class MobileAgentLoopService {
       options.requestId,
       async () =>
         (await this.runtime.retryTurn({
+          ...(options.modelConfig && { modelConfig: options.modelConfig }),
           conversationId,
           turnId: options.retryTurnId,
           newTurnId: options.newTurnId,
