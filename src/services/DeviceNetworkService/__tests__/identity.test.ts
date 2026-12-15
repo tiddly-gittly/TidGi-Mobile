@@ -33,7 +33,7 @@ jest.mock('@memeloop/libp2p/browser', () => {
     Libp2pDeviceNetworkService: jest.fn().mockImplementation(() => ({
       start: mockCoreStart,
       getMultiaddrs: mockMultiaddrs,
-      listDevices: async () => [],
+      listDevices: () => Promise.resolve([]),
       getTrustedDevice: () => ({ trustMode: 'local-pairing', publicKeyMultibase: 'z-desktop' }),
       connectLocalPairedDevice: jest.fn(),
       requestLocalPairing: mockRequestLocalPairing,
@@ -243,7 +243,9 @@ describe('Mobile device identity persistence', () => {
     await service.acceptPairing('pairing-session');
     expect(mockAcceptPairing).toHaveBeenCalledWith('pairing-session');
     expect(JSON.parse(mockSecureValues.get(`device_network_addresses_${peerId}`)!)).toEqual([
-      `${addresses[1]}/p2p/${peerId}`, addresses[2], `${addresses[3]}/p2p/${peerId}`,
+      `${addresses[1]}/p2p/${peerId}`,
+      addresses[2],
+      `${addresses[3]}/p2p/${peerId}`,
     ]);
     // The shared network core persists trust when both peers accept.
     mockSecureValues.set(

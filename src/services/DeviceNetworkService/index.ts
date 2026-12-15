@@ -282,10 +282,12 @@ export class DeviceNetworkService {
     const capabilities = this.buildCapabilities();
     const identity = this.requireIdentity();
     const trusted = await this.trustStore.loadTrustedDevices();
-    const bootstrapMultiaddrs = (await Promise.all(trusted.filter(device => device.trustMode === 'local-pairing' && device.revokedAt === undefined).map(async device => {
-      const stored = await SecureStore.getItemAsync(pairingAddressKey(device.peerId));
-      return storedPairingAddresses(device.peerId, stored ?? JSON.stringify(device.multiaddrs ?? []));
-    }))).flat();
+    const bootstrapMultiaddrs = (await Promise.all(
+      trusted.filter(device => device.trustMode === 'local-pairing' && device.revokedAt === undefined).map(async device => {
+        const stored = await SecureStore.getItemAsync(pairingAddressKey(device.peerId));
+        return storedPairingAddresses(device.peerId, stored ?? JSON.stringify(device.multiaddrs ?? []));
+      }),
+    )).flat();
     this.core = new Libp2pDeviceNetworkService({
       identity,
       capabilities,
@@ -528,8 +530,10 @@ export class DeviceNetworkService {
 
   private async rememberPairing(core: Libp2pDeviceNetworkService, session: PairingSession): Promise<void> {
     const record = core.getTrustedDevice(session.remotePeerId);
-    if (core !== this.core || record?.trustMode !== 'local-pairing' || record.revokedAt !== undefined ||
-      record.publicKeyMultibase !== session.remotePublicKeyMultibase) return;
+    if (
+      core !== this.core || record?.trustMode !== 'local-pairing' || record.revokedAt !== undefined ||
+      record.publicKeyMultibase !== session.remotePublicKeyMultibase
+    ) return;
     const routes = storedPairingAddresses(session.remotePeerId, JSON.stringify(session.remoteMultiaddrs));
     if (routes.length) await SecureStore.setItemAsync(pairingAddressKey(session.remotePeerId), JSON.stringify(routes));
   }
@@ -545,10 +549,12 @@ export class DeviceNetworkService {
       const records = (await this.trustStore.loadTrustedDevices()).filter(record => record.trustMode === 'local-pairing' && record.revokedAt === undefined);
       if (!records.length || signal.aborted) return;
       const online = new Set((await core.listDevices()).filter(device => device.reachability.state === 'online').map(device => device.peerId));
-      const targets = await Promise.all(records.filter(record => !online.has(record.peerId)).map(async ({ peerId, multiaddrs }) => ({
-        peerId,
-        multiaddrs: storedPairingAddresses(peerId, (await SecureStore.getItemAsync(pairingAddressKey(peerId))) ?? JSON.stringify(multiaddrs ?? [])),
-      })));
+      const targets = await Promise.all(
+        records.filter(record => !online.has(record.peerId)).map(async ({ peerId, multiaddrs }) => ({
+          peerId,
+          multiaddrs: storedPairingAddresses(peerId, (await SecureStore.getItemAsync(pairingAddressKey(peerId))) ?? JSON.stringify(multiaddrs ?? [])),
+        })),
+      );
       // A bare circuit needs its intermediary connected first.
       for (const circuit of [false, true]) {
         await Promise.all(targets.map(async ({ peerId, multiaddrs }) => {
@@ -564,7 +570,7 @@ export class DeviceNetworkService {
         }));
       }
     };
-    void reconnect().catch(error => {
+    void reconnect().catch((error: unknown) => {
       if (!signal.aborted) console.warn('[DeviceNetworkService] local reconnect failed', error);
     });
   }

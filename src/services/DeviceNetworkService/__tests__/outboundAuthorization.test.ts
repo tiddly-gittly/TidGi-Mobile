@@ -52,7 +52,7 @@ jest.mock('@memeloop/libp2p/browser', () => ({
     start: () => Promise.resolve(),
     stop: () => Promise.resolve(),
     getTrustedDevice: (peerId: string) => mockTrusted.get(peerId),
-    listDevices: async () => [],
+    listDevices: () => Promise.resolve([]),
     listCloudDeviceAddressPeerIds: () => [],
     syncWithDevice: mockSync,
     sendRpc: mockRpc,
@@ -91,8 +91,12 @@ it('remembers a one-click introduction and reconnects the direct intermediary be
   mockTrusted.set('worker', worker);
   mockTrusted.set('desktop', desktop);
   mockRequestPairing.mockResolvedValueOnce({
-    sessionId: 'introduced', status: 'accepted', ...{
-      remotePeerId: 'worker', remotePublicKeyMultibase: worker.publicKeyMultibase, remoteMultiaddrs: [route],
+    sessionId: 'introduced',
+    status: 'accepted',
+    ...{
+      remotePeerId: 'worker',
+      remotePublicKeyMultibase: worker.publicKeyMultibase,
+      remoteMultiaddrs: [route],
     },
   });
   await service.requestLocalPairing('worker', { multiaddrs: [route] });

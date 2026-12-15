@@ -157,7 +157,7 @@ export function DeviceNetworkSettings() {
                 onPress={() => {
                   void runAction('pair', async () => {
                     const session = await network.requestLocalPairing(device.peerId, { multiaddrs: device.multiaddrs });
-                    if (mounted.current && session?.status === 'accepted') setNotice('DeviceNetwork.Paired');
+                    if (mounted.current && session.status === 'accepted') setNotice('DeviceNetwork.Paired');
                   });
                 }}
               >

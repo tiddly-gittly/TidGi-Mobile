@@ -104,15 +104,22 @@ describe('mobile device network settings', () => {
   it('shows the introducer and confirms a relay-only pairing without another approval', async () => {
     const multiaddrs = ['/p2p/desktop/p2p-circuit/p2p/worker'];
     mockNetwork.devices = [{
-      peerId: 'worker', displayName: 'Worker', platform: 'cli', trusted: false,
+      peerId: 'worker',
+      displayName: 'Worker',
+      platform: 'cli',
+      trusted: false,
       introducedBy: { peerId: 'desktop', displayName: 'Desktop' },
-      trustMode: 'local-pairing', reachability: { state: 'nearby', paths: ['relay'] }, multiaddrs,
+      trustMode: 'local-pairing',
+      reachability: { state: 'nearby', paths: ['relay'] },
+      multiaddrs,
     }];
     mockRequestLocal.mockResolvedValueOnce({ status: 'accepted' });
     await render();
     const nearby = byId('device-network-nearby-devices');
     expect(nearby.findAllByProps({ children: 'DeviceNetwork.IntroducedBy' })).not.toHaveLength(0);
-    await flush(() => nearby.findByProps({ children: 'DeviceNetwork.Pair' }).props.onPress());
+    await flush(() => {
+      nearby.findByProps({ children: 'DeviceNetwork.Pair' }).props.onPress();
+    });
     expect(mockRequestLocal).toHaveBeenCalledWith('worker', { multiaddrs });
     expect(mockAccept).not.toHaveBeenCalled();
     expect(view.root.findAllByProps({ children: 'DeviceNetwork.Paired' })).not.toHaveLength(0);
