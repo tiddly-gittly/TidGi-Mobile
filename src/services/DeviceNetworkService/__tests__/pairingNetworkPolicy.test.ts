@@ -8,6 +8,7 @@ describe('mobile pairing transports', () => {
     '/dns4/tidgi.local/tcp/9000/ws/p2p/peer-a',
     '/dns4/relay.example.com/tcp/443/wss/p2p/peer-a',
     '/ip4/203.0.113.10/tcp/9000/ws/p2p/peer-a',
+    '/p2p/relay/p2p-circuit/p2p/peer-a',
   ])('retains a supported transport for an authenticated peer: %s', (address) => {
     expect(selectMobilePairingMultiaddrs([address])).toEqual([address]);
   });

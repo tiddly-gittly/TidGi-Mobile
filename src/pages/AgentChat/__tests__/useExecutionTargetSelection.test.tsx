@@ -2,7 +2,18 @@ import type { RemoteAgentExecutionTarget } from 'memeloop/mobile';
 import React, { StrictMode, useState } from 'react';
 import type { MobileAgentStorage } from '../../../services/AgentStorageService';
 import { getMobileExecutionRuntime } from '../executionRuntime';
-import { selectMobileExecutionTarget, useExecutionTargetSelection } from '../useExecutionTargetSelection';
+import { persistMobileExecutionTarget, restoredExecutionTargetId, selectMobileExecutionTarget, useExecutionTargetSelection } from '../useExecutionTargetSelection';
+
+it('stores the host identity, not the author or relay, and maps only the matching device to local', async () => {
+  const appendLocalEvent = jest.fn();
+  await persistMobileExecutionTarget({ appendLocalEvent }, 'conversation', 'phone', { kind: 'remote', peerId: 'mac' }, 'choose');
+  expect(appendLocalEvent).toHaveBeenCalledWith(expect.objectContaining({ originNodeId: 'phone', patch: { executionPeerId: 'mac' } }));
+  expect(restoredExecutionTargetId('relay', 'mac')).toBe('peer:mac');
+  expect(restoredExecutionTargetId('mac', 'mac')).toBe('local');
+  expect(restoredExecutionTargetId('phone')).toBe('local');
+  await persistMobileExecutionTarget({ appendLocalEvent }, 'conversation', 'phone', { kind: 'local' }, 'return');
+  expect(appendLocalEvent).toHaveBeenLastCalledWith(expect.objectContaining({ patch: { executionPeerId: 'phone' } }));
+});
 
 const { create, act } = jest.requireActual<{
   create: (element: React.ReactElement) => { update(element: React.ReactElement): void; unmount(): void };
@@ -22,9 +33,9 @@ it('retains picker choices through effects, conversation changes and remount', a
   });
   let selected = '';
   let pick!: (target: RemoteAgentExecutionTarget) => void;
-  function Screen({ conversationId }: { conversationId: string }) {
+  function Screen({ conversationId, persistedId }: { conversationId: string; persistedId?: string }) {
     const [targetId, setTargetId] = useState('local');
-    useExecutionTargetSelection(runtime, conversationId, targetId, setTargetId);
+    useExecutionTargetSelection(runtime, conversationId, targetId, setTargetId, persistedId);
     selected = targetId;
     pick = target => {
       selectMobileExecutionTarget(runtime, conversationId, target, setTargetId);
@@ -75,6 +86,11 @@ it('retains picker choices through effects, conversation changes and remount', a
     });
     expect(selected).toBe('local');
     expect(runtime.getSnapshot('first').target).toEqual({ kind: 'local' });
+    await flush(() => {
+      view.update(<Screen conversationId='first' persistedId='peer:offline-host' />);
+    });
+    expect(selected).toBe('peer:offline-host');
+    expect(runtime.getSnapshot('first').target).toEqual({ kind: 'remote', peerId: 'offline-host' });
   } finally {
     await flush(() => {
       view.unmount();

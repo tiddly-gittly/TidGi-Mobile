@@ -3,7 +3,7 @@ import { DeviceNetworkSettings } from '../DeviceNetworkSettings';
 jest.mock('../ConversationDefaultSettings', () => ({ ConversationDefaultSettings: () => null }));
 
 const mockRequestInvite = jest.fn(() => Promise.resolve());
-const mockRequestLocal = jest.fn(() => Promise.resolve());
+const mockRequestLocal = jest.fn(() => Promise.resolve({ status: 'pending' }));
 const mockConnectAddress = jest.fn(() => Promise.resolve());
 const mockAccept = jest.fn(() => Promise.resolve());
 const mockRefresh = jest.fn(() => Promise.resolve());
@@ -101,6 +101,23 @@ async function render() {
 }
 
 describe('mobile device network settings', () => {
+  it('shows the introducer and confirms a relay-only pairing without another approval', async () => {
+    const multiaddrs = ['/p2p/desktop/p2p-circuit/p2p/worker'];
+    mockNetwork.devices = [{
+      peerId: 'worker', displayName: 'Worker', platform: 'cli', trusted: false,
+      introducedBy: { peerId: 'desktop', displayName: 'Desktop' },
+      trustMode: 'local-pairing', reachability: { state: 'nearby', paths: ['relay'] }, multiaddrs,
+    }];
+    mockRequestLocal.mockResolvedValueOnce({ status: 'accepted' });
+    await render();
+    const nearby = byId('device-network-nearby-devices');
+    expect(nearby.findAllByProps({ children: 'DeviceNetwork.IntroducedBy' })).not.toHaveLength(0);
+    await flush(() => nearby.findByProps({ children: 'DeviceNetwork.Pair' }).props.onPress());
+    expect(mockRequestLocal).toHaveBeenCalledWith('worker', { multiaddrs });
+    expect(mockAccept).not.toHaveBeenCalled();
+    expect(view.root.findAllByProps({ children: 'DeviceNetwork.Paired' })).not.toHaveLength(0);
+  });
+
   it('offers nearby pairing in the main view with the resolved WebSocket address', async () => {
     const multiaddrs = ['/ip4/192.168.1.10/tcp/18181/ws/p2p/desktop'];
     mockNetwork.discoveryStatus = 'scanning';

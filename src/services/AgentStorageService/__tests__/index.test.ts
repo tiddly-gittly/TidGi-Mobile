@@ -2178,6 +2178,40 @@ it('reads final turn conclusions outside the selected Mobile timeline page', asy
   expect(pending.items.every(entry => entry.kind === 'message' && entry.turnConclusionPreview === '')).toBe(true);
 });
 
+it('converges on the execution host despite out-of-order metadata, sync relays and message reprojection', async () => {
+  const local = new MobileAgentStorage(() => Promise.resolve(createTestDatabase()));
+  const remote = new MobileAgentStorage(() => Promise.resolve(createTestDatabase()));
+  const first = await local.appendLocalEvent({
+    kind: 'metadataPatch',
+    eventId: 'host-1',
+    conversationId: 'conversation-1',
+    originNodeId: 'phone',
+    timestamp: 1,
+    patch: { executionPeerId: 'old-host' },
+  });
+  const second = await local.appendLocalEvent({
+    kind: 'metadataPatch',
+    eventId: 'host-2',
+    conversationId: 'conversation-1',
+    originNodeId: 'phone',
+    timestamp: 2,
+    patch: { executionPeerId: 'desktop' },
+  });
+  await remote.insertEventsIfAbsent([second]);
+  await remote.insertEventsIfAbsent([first]);
+  await remote.appendLocalEvent({
+    kind: 'metadataPatch',
+    eventId: 'title',
+    conversationId: 'conversation-1',
+    originNodeId: 'relay',
+    timestamp: 3,
+    patch: { title: 'Updated' },
+  });
+  await remote.insertMessagesIfAbsent([message('tail', 5)]);
+  await remote.insertMessagesIfAbsent([message('earlier', 4)]);
+  expect(await remote.getConversationMeta('conversation-1')).toMatchObject({ title: 'Updated', executionPeerId: 'desktop' });
+});
+
 it('preserves independent short names through message projection and event sync', async () => {
   const local = new MobileAgentStorage(() => Promise.resolve(createTestDatabase()));
   const remote = new MobileAgentStorage(() => Promise.resolve(createTestDatabase()));

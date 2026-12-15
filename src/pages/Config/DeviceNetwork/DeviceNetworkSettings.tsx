@@ -130,6 +130,7 @@ export function DeviceNetworkSettings() {
         <View style={styles.deviceHeader}>
           <View style={styles.deviceName}>
             <Text variant='titleMedium'>{device.displayName}</Text>
+            {device.introducedBy && <Text variant='bodySmall'>{t('DeviceNetwork.IntroducedBy', { deviceName: device.introducedBy.displayName })}</Text>}
             <Text variant='bodySmall'>{t(`DeviceNetwork.Reachability.${device.reachability.state}`)}</Text>
           </View>
           {device.trusted && (
@@ -155,7 +156,8 @@ export function DeviceNetworkSettings() {
                 disabled={disabled}
                 onPress={() => {
                   void runAction('pair', async () => {
-                    await network.requestLocalPairing(device.peerId, { multiaddrs: device.multiaddrs });
+                    const session = await network.requestLocalPairing(device.peerId, { multiaddrs: device.multiaddrs });
+                    if (mounted.current && session?.status === 'accepted') setNotice('DeviceNetwork.Paired');
                   });
                 }}
               >

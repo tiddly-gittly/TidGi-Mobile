@@ -148,9 +148,14 @@ describe('MobileRemoteExecutionAdapter attachment routing', () => {
 
   it('stops a branch dispatch when the target changes during its initial synchronization', async () => {
     let release!: () => void;
+    let started!: () => void;
+    const synchronizing = new Promise<void>(resolve => {
+      started = resolve;
+    });
     const syncConversation = jest.fn(() =>
       new Promise<void>(resolve => {
         release = resolve;
+        started();
       })
     );
     const createRemoteClient = jest.fn();
@@ -174,7 +179,7 @@ describe('MobileRemoteExecutionAdapter attachment routing', () => {
       text: 'Edited',
     });
     const rejected = expect(pending).rejects.toMatchObject({ code: 'STALE_OPERATION' });
-    await Promise.resolve();
+    await synchronizing;
     adapter.switchTarget('custom-main', { kind: 'remote', peerId: 'host-b' });
     release();
     await rejected;
@@ -229,6 +234,7 @@ describe('MobileRemoteExecutionAdapter attachment routing', () => {
     expect(run).toMatchObject({ definitionId: 'personal-mjs', conversationId: 'custom-main', message: 'Continue the saved script', sendMode: 'custom' });
     expect(adapter.getSnapshot('custom-main').provenance?.definitionId).toBe('personal-mjs');
     expect(syncConversation).toHaveBeenCalledWith('mac-peer', 'custom-main', expect.any(AbortSignal));
+    expect(syncConversation.mock.invocationCallOrder[0]).toBeLessThan(sendRpc.mock.invocationCallOrder[0]);
     await adapter.dispose();
   });
 

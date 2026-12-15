@@ -52,6 +52,7 @@ jest.mock('@memeloop/libp2p/browser', () => ({
     start: () => Promise.resolve(),
     stop: () => Promise.resolve(),
     getTrustedDevice: (peerId: string) => mockTrusted.get(peerId),
+    listDevices: async () => [],
     listCloudDeviceAddressPeerIds: () => [],
     syncWithDevice: mockSync,
     sendRpc: mockRpc,
@@ -82,6 +83,29 @@ function grant(expiresAt: number): DeviceConnectionGrant {
   };
 }
 let service: DeviceNetworkService;
+it('remembers a one-click introduction and reconnects the direct intermediary before a bare circuit', async () => {
+  const route = '/p2p/desktop/p2p-circuit/p2p/worker';
+  const direct = '/ip4/192.168.1.8/tcp/9000/ws/p2p/desktop';
+  const worker = trusted('worker', 'local-pairing');
+  const desktop = { ...trusted('desktop', 'local-pairing'), multiaddrs: [direct] };
+  mockTrusted.set('worker', worker);
+  mockTrusted.set('desktop', desktop);
+  mockRequestPairing.mockResolvedValueOnce({
+    sessionId: 'introduced', status: 'accepted', ...{
+      remotePeerId: 'worker', remotePublicKeyMultibase: worker.publicKeyMultibase, remoteMultiaddrs: [route],
+    },
+  });
+  await service.requestLocalPairing('worker', { multiaddrs: [route] });
+  expect(JSON.parse(mockValues.get('device_network_addresses_worker')!)).toEqual([route]);
+  await service.stop();
+  mockValues.set('device_network_trusted_devices_v2', JSON.stringify({ epoch: 'test', generation: 1, records: [worker, desktop] }));
+  mockConnectPaired.mockResolvedValue({ peerId: 'worker', multiaddrs: [route] });
+  await service.start();
+  await new Promise(resolve => setTimeout(resolve, 0));
+  expect(mockConnectPaired).toHaveBeenNthCalledWith(1, 'desktop', expect.objectContaining({ multiaddrs: [direct] }));
+  expect(mockConnectPaired).toHaveBeenNthCalledWith(2, 'worker', expect.objectContaining({ multiaddrs: [route] }));
+  expect(mockRequestPairing).toHaveBeenCalledTimes(1);
+});
 beforeEach(() => {
   jest.clearAllMocks();
   mockValues.clear();

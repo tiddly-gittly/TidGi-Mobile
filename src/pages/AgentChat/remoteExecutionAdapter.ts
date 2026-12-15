@@ -373,10 +373,6 @@ export class MobileRemoteExecutionAdapter {
     const conversation = await this.options.storage.getConversationMeta(request.targetConversationId);
     if (!conversation) throw new Error('conversation_branch_target_missing');
     const target = this.currentTarget(request.targetConversationId, generation);
-    if (target.kind === 'remote') {
-      await this.options.syncConversation(target.peerId, request.targetConversationId, new AbortController().signal);
-      this.currentTarget(request.targetConversationId, generation);
-    }
     return this.coordinator.execute({
       target,
       provenance: this.coordinator.prepareProvenance({
