@@ -188,6 +188,57 @@ describe('MobileRemoteExecutionAdapter attachment routing', () => {
     await adapter.dispose();
   });
 
+  it.each(['preparing', 'submitted'] as const)('stops a %s remote send without acknowledging the draft', async phase => {
+    let resume!: () => void;
+    let pause!: () => void;
+    const paused = new Promise<void>(resolve => {
+      pause = resolve;
+    });
+    const gate = new Promise<void>(resolve => {
+      resume = resolve;
+    });
+    const runTurn = jest.fn(async () => {
+      pause();
+      await gate;
+      return { runId: 'late-run' };
+    });
+    const cancel = jest.fn(() => Promise.resolve());
+    const adapter = new MobileRemoteExecutionAdapter({
+      createId: durableIds(),
+      createRemoteClient: () => ({ runTurn, cancel }) as unknown as MobileAgentDeviceRpcClient,
+      getActiveLocalLoopService: () => undefined,
+      getLocalLoopService: jest.fn(),
+      localPeerId: 'phone-peer',
+      storage: {
+        getConversationMeta: () => Promise.resolve({ definitionId: 'personal-mjs' }),
+        getPendingConversationBranchReplacement: async () => {
+          if (phase === 'preparing') {
+            pause();
+            await gate;
+          }
+          return null;
+        },
+      } as unknown as MobileAgentStorage,
+      syncConversation: () => Promise.resolve(),
+    });
+    adapter.switchTarget('conversation', { kind: 'remote', peerId: 'mwc' });
+    const accepted = jest.fn();
+    const result = adapter.execute('conversation', 'message', undefined, undefined, undefined, undefined, accepted);
+    const rejected = expect(result).rejects.toMatchObject({ code: 'CANCELLED' });
+    await paused;
+    await adapter.cancel('conversation');
+    resume();
+    await rejected;
+    expect(accepted).not.toHaveBeenCalled();
+    if (phase === 'preparing') {
+      expect(runTurn).not.toHaveBeenCalled();
+      expect(cancel).not.toHaveBeenCalled();
+    } else {
+      expect(cancel).toHaveBeenCalledWith({ runId: 'late-run' });
+    }
+    await adapter.dispose();
+  });
+
   it('runs a synchronized custom definition through the real RPC client and preserves its conversation identity', async () => {
     let run: { requestId: string; turnId: string; definitionId: string; conversationId: string } | undefined;
     const sendRpc = jest.fn((_peer: string, method: string, parameters: unknown) => {
@@ -326,7 +377,6 @@ describe('MobileRemoteExecutionAdapter attachment routing', () => {
         turnId: 'replacement',
         userMessage: { role: 'user', content: 'edited', parts: replacement.parts },
       }),
-      expect.anything(),
     );
     await adapter.dispose();
   });
@@ -450,7 +500,7 @@ describe('MobileRemoteExecutionAdapter attachment routing', () => {
       requestId: string;
       turnId: string;
       userMessage?: { attachments?: Array<{ contentHash: string }> };
-    }, _options: { signal?: AbortSignal }) =>
+    }) =>
       Promise.resolve({
         ok: true as const,
         conversationId: request.conversationId,
@@ -514,11 +564,11 @@ describe('MobileRemoteExecutionAdapter attachment routing', () => {
       uploadId: 'remote-upload',
     });
     expect(commitOptions.signal).toBeInstanceOf(AbortSignal);
-    const [runRequest, runOptions] = runTurn.mock.calls[0];
+    const [runRequest] = runTurn.mock.calls[0];
     expect(runRequest.userMessage?.attachments).toEqual([
       { contentHash, filename: attachment.filename, mimeType: attachment.mimeType, size: bytes.byteLength },
     ]);
-    expect(runOptions.signal).toBeInstanceOf(AbortSignal);
+    expect(runTurn.mock.calls[0]).toHaveLength(1);
     expect(syncConversation).toHaveBeenCalledWith('desktop-peer', 'conversation', expect.any(AbortSignal));
     await adapter.dispose();
   });

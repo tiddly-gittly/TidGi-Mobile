@@ -27,7 +27,6 @@ import {
   createAgentDeviceRpcClient,
   createConversationEditingAdapter,
   type Device,
-  getBuiltinLoopProfiles,
   type GoalClient,
   type RemoteAgentExecutionTarget,
 } from 'memeloop/mobile';
@@ -153,14 +152,7 @@ function AgentChatSession({
 
   const clients = useMemo(() =>
     createMobileAgentSessionClients(mobileAgentStorage, {
-      resolveDefinition: async (definitionId, signal) => {
-        const target = executionAdapter.getSnapshot(conversationId).target;
-        if (target?.kind === 'remote') {
-          const { definitions } = await remoteClient(target.peerId).getDefinitions({}, { signal });
-          return definitions.find(definition => definition.id === definitionId) ?? null;
-        }
-        return getBuiltinLoopProfiles().find(definition => definition.id === definitionId) ?? await mobileAgentStorage.getAgentDefinition(definitionId);
-      },
+      isRemote: id => executionAdapter.getSnapshot(id).target?.kind === 'remote',
       // The coordinator's snapshot owns run lifetime and late errors. The
       // composer can safely release a draft once its run has been admitted.
       send: async (targetConversationId, content, attachment, wikiTiddlers, signal, sendMode) => {
@@ -180,7 +172,7 @@ function AgentChatSession({
       retry: (request, signal) => executionAdapter.retry(request, signal),
       continueConversation: (id, requestId, signal) => executionAdapter.continueConversation(id, requestId, signal),
       subscribeToTransientMessages: observeActiveMobileAgentMessages,
-    }), [conversationId, executionAdapter, localPeerId, remoteClient]);
+    }), [executionAdapter, localPeerId]);
 
   const controller = useMemo(() =>
     new AgentSessionController({
@@ -266,10 +258,11 @@ function AgentChatSessionView({
     activeExecutionTargetId.startsWith(REMOTE_EXECUTION_TARGET_PREFIX)
       ? remoteClient(activeExecutionTargetId.slice(REMOTE_EXECUTION_TARGET_PREFIX.length))
       : undefined, [activeExecutionTargetId, remoteClient]);
-  useRemoteConversationSync(
+  const remoteSession = useRemoteConversationSync(
     isFocused ? settingsClient : undefined,
     conversationId,
     settingsClient ? activeExecutionTargetId.slice(REMOTE_EXECUTION_TARGET_PREFIX.length) : undefined,
+    snapshot.agent?.agentDefId,
   );
   const workflow = useWorkflowAvailability({
     conversationId,
@@ -277,6 +270,7 @@ function AgentChatSessionView({
     remoteClient: settingsClient,
     focused: isFocused,
     refreshKey: actionsOpen,
+    remoteRecovery: remoteSession.recovery,
   });
   const goalAvailable = workflow.goal;
   const sendModes = useMemo(() => workflow.sendModes?.map(mode => localizedMode(mode, t)), [workflow.sendModes, t]);
@@ -458,7 +452,7 @@ function AgentChatSessionView({
   ], [activeExecutionTargetId, agentLoopDevices, localPeerId, t]);
   const { participants, composerDraft, participantError } = useMobileParticipants({
     conversationId,
-    name: snapshot.agent?.name,
+    name: remoteSession.name ?? snapshot.agent?.name,
     messages: snapshot.messages,
     localPeerId,
     controller,

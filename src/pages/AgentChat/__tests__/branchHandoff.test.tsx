@@ -107,15 +107,14 @@ it('opens an accepted edited branch with running state, retains its execution ac
   expect(resources.get('source')?.dispose).toHaveBeenCalledTimes(1);
   expect(resources.get('branch')?.dispose).not.toHaveBeenCalled();
   expect(cancel).not.toHaveBeenCalled();
-  expect(runTurn).toHaveBeenCalledWith(
-    expect.objectContaining({
-      conversationId: 'branch',
-      definitionId: 'personal-mjs',
-      turnId: 'replacement',
-      requestId: 'branch-request',
-    }),
-    expect.anything(),
-  );
+  // The handoff must keep the admission reply so a late run can be cancelled by ID.
+  expect(runTurn).toHaveBeenCalledWith({
+    conversationId: 'branch',
+    definitionId: 'personal-mjs',
+    message: 'edited request',
+    turnId: 'replacement',
+    requestId: 'branch-request',
+  });
   await flush(() => view.root.findByType('Chat').props.cancel());
   expect(cancel).toHaveBeenCalledWith({ runId: 'branch-run' });
   expect(view.root.findByType('Chat').props.running).toBe(false);

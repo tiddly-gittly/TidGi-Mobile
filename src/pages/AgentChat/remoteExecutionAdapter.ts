@@ -147,6 +147,7 @@ export class MobileRemoteExecutionAdapter {
           callOptions.signal,
         );
         const service = await options.getLocalLoopService();
+        callOptions.signal.throwIfAborted();
         const result = await service.executePreparedMessage(
           {
             ...request.provenance,
@@ -181,6 +182,9 @@ export class MobileRemoteExecutionAdapter {
           const { messageId: _messageId, turnId: _turnId, originNodeId: _originNodeId, timestamp: _timestamp, ...userMessage } = replacement;
           pending = { userMessage };
         }
+        // Keep the admission reply even if stop is pressed in flight. A late
+        // run must be cancelled by its own handle, not by conversation.
+        callOptions.signal.throwIfAborted();
         const accepted = await client.runTurn({
           conversationId: request.provenance.conversationId,
           definitionId: request.provenance.definitionId,
@@ -189,15 +193,20 @@ export class MobileRemoteExecutionAdapter {
           requestId: request.provenance.requestId,
           turnId: request.provenance.turnId,
           ...pending,
-        }, { signal: callOptions.signal });
-        this.branchAcceptances.get(request.provenance.requestId)?.();
-        callOptions.onRunAccepted?.();
-        await this.trackRemoteRun({
-          client,
-          conversationId: request.provenance.conversationId,
-          peerId: request.target.peerId,
-          runId: accepted.runId,
-        }, callOptions.signal);
+        });
+        await this.trackRemoteRun(
+          {
+            client,
+            conversationId: request.provenance.conversationId,
+            peerId: request.target.peerId,
+            runId: accepted.runId,
+          },
+          callOptions.signal,
+          () => {
+            this.branchAcceptances.get(request.provenance.requestId)?.();
+            callOptions.onRunAccepted?.();
+          },
+        );
         return { runId: accepted.runId };
       },
       continueLocal: async (request, callOptions) => {
@@ -672,7 +681,7 @@ export class MobileRemoteExecutionAdapter {
     return target;
   }
 
-  private async trackRemoteRun(input: ActiveRemoteRun, signal: AbortSignal): Promise<void> {
+  private async trackRemoteRun(input: ActiveRemoteRun, signal: AbortSignal, onAccepted?: () => void): Promise<void> {
     const poll = new AbortController();
     const abort = () => {
       poll.abort(signal.reason);
@@ -682,6 +691,8 @@ export class MobileRemoteExecutionAdapter {
     const run = { ...input, poll };
     this.activeRemoteRuns.set(run.runId, run);
     try {
+      signal.throwIfAborted();
+      onAccepted?.();
       await waitForRemoteRun(run.client, run.runId, poll.signal, () => this.options.syncConversation(run.peerId, run.conversationId, poll.signal));
     } catch (error) {
       if (signal.aborted || !poll.signal.aborted) throw error;

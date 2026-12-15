@@ -1,14 +1,30 @@
 import type { AgentDeviceRpcClient } from 'memeloop/mobile';
-import { useEffect } from 'react';
+import { useEffect, useState } from 'react';
 
 import { deviceNetworkService } from '../../services/DeviceNetworkService';
 
 /** Remote revisions trigger sync; the local durable observer continues to drive the chat UI. */
 export function useRemoteConversationSync(
-  client: Pick<AgentDeviceRpcClient, 'getConversationTimelinePage'> | undefined,
+  client: Pick<AgentDeviceRpcClient, 'getConversationTimelinePage' | 'getDefinitions'> | undefined,
   conversationId: string,
   peerId: string | undefined,
-): void {
+  definitionId?: string,
+): { recovery: number; name?: string } {
+  const [recovery, setRecovery] = useState(0);
+  const [profile, setProfile] = useState<{ client: typeof client; definitionId: string; name: string }>();
+  useEffect(() => {
+    if (!client || !definitionId) return;
+    const controller = new AbortController();
+    void client.getDefinitions({}, { signal: controller.signal }).then(({ definitions }) => {
+      const definition = definitions.find(item => item.id === definitionId);
+      if (definition && !controller.signal.aborted) setProfile({ client, definitionId, name: definition.name });
+    }).catch(() => {
+      // The local title remains usable until the host reconnects.
+    });
+    return () => {
+      controller.abort();
+    };
+  }, [client, definitionId, recovery]);
   useEffect(() => {
     if (!client || !peerId) return;
     const controller = new AbortController();
@@ -29,6 +45,7 @@ export function useRemoteConversationSync(
           controller.signal.throwIfAborted();
           revision = head.revision;
         }
+        if (failures > 0) setRecovery(value => value + 1);
         failures = 0;
       } catch {
         if (!controller.signal.aborted) failures = Math.min(failures + 1, 5);
@@ -46,4 +63,5 @@ export function useRemoteConversationSync(
       clearTimeout(timer);
     };
   }, [client, conversationId, peerId]);
+  return { recovery, name: profile && profile.client === client && profile.definitionId === definitionId ? profile.name : undefined };
 }

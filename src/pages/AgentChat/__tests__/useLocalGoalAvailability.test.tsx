@@ -31,7 +31,14 @@ let workflow: ReturnType<typeof useWorkflowAvailability>;
 const remoteQuery = jest.fn<Promise<{ goal: boolean } | undefined>, [{ conversationId: string }]>(() => Promise.resolve(undefined));
 const remoteClient: Pick<AgentDeviceRpcClient, 'getConversationWorkflowCapabilities'> = { getConversationWorkflowCapabilities: remoteQuery };
 function Harness(
-  { id = 'chat', remote = false, refreshKey = false, focused = true, fresh = false }: { id?: string; remote?: boolean; refreshKey?: boolean; focused?: boolean; fresh?: boolean },
+  { id = 'chat', remote = false, refreshKey = false, focused = true, fresh = false, remoteRecovery = 0 }: {
+    id?: string;
+    remote?: boolean;
+    refreshKey?: boolean;
+    focused?: boolean;
+    fresh?: boolean;
+    remoteRecovery?: number;
+  },
 ) {
   workflow = useWorkflowAvailability({
     conversationId: id,
@@ -39,6 +46,7 @@ function Harness(
     remoteClient: remote ? remoteClient : undefined,
     focused,
     refreshKey,
+    remoteRecovery,
   });
   available = workflow.goal;
   return null;
@@ -85,6 +93,18 @@ it('updates local availability from current MJS support and hides on query failu
     view!.update(<Harness />);
   });
   expect(available).toBe(false);
+});
+it('restores capabilities on remote recovery without changing focus or reading the local workflow', async () => {
+  remoteQuery.mockRejectedValueOnce(new Error('offline')).mockResolvedValueOnce({ goal: true });
+  await flush(() => {
+    view = create(<Harness remote />);
+  });
+  expect(available).toBe(false);
+  await flush(() => {
+    view!.update(<Harness remote remoteRecovery={1} />);
+  });
+  expect(available).toBe(true);
+  expect(supportsGoal).not.toHaveBeenCalled();
 });
 it('preserves legacy remote availability without querying a local workflow', async () => {
   await flush(() => {

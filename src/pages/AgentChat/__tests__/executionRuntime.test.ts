@@ -4,9 +4,10 @@ import { getMobileExecutionRuntime } from '../executionRuntime';
 
 it('keeps execution and cancellation available after the screen signal and subscription end', async () => {
   let finish!: (result: { runId: string }) => void;
-  const executePreparedMessage = jest.fn(() =>
+  const executePreparedMessage = jest.fn((_input: unknown, _signal: AbortSignal, onAccepted: () => void) =>
     new Promise<{ runId: string }>(resolve => {
       finish = resolve;
+      onAccepted();
     })
   );
   const cancel = jest.fn(() => Promise.resolve());

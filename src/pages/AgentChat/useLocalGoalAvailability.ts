@@ -17,8 +17,9 @@ export function useWorkflowAvailability(input: {
   remoteClient?: Pick<AgentDeviceRpcClient, 'getConversationWorkflowCapabilities'>;
   focused: boolean;
   refreshKey: boolean;
+  remoteRecovery?: number;
 }): WorkflowAvailability {
-  const { conversationId, definitionId, remoteClient, focused, refreshKey } = input;
+  const { conversationId, definitionId, remoteClient, focused, refreshKey, remoteRecovery } = input;
   const preferences = useConfigStore(state => state.workflowSettings);
   const [result, setResult] = useState<{ conversationId: string; definitionId?: string; remoteClient: typeof remoteClient; capabilities: WorkflowAvailability }>();
   const refreshReference = useRef<(() => Promise<void>) | undefined>(undefined);
@@ -68,7 +69,7 @@ export function useWorkflowAvailability(input: {
       unsubscribe();
       appStateSubscription.remove();
     };
-  }, [conversationId, definitionId, remoteClient, focused, preferences]);
+  }, [conversationId, definitionId, remoteClient, focused, preferences, remoteRecovery]);
   useEffect(() => {
     if (refreshKey) void refreshReference.current?.();
   }, [refreshKey]);
