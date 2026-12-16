@@ -9,6 +9,8 @@ import {
   type AgentConversationRetryTurnRequest,
   type AgentConversationRetryTurnResponse,
   type AgentDeviceRpcPendingUserMessage,
+  type AgentModelConfig,
+  assertAgentModelConfig,
   ATTACHMENT_UPLOAD_LIMITS,
   type AttachmentReference,
   buildAttachmentUploadChunkRequest,
@@ -23,6 +25,7 @@ import {
 
 import type { MobileAgentLoopService } from '../../services/AgentLoopService';
 import type { MobileAgentStorage } from '../../services/AgentStorageService';
+import { saveConversationModel } from './conversationModels';
 
 export type MobileAgentDeviceRpcClient = Pick<
   ReturnType<typeof createAgentDeviceRpcClient>,
@@ -42,6 +45,7 @@ export interface MobileRemoteExecutionAdapterOptions {
   createRemoteClient(peerId: string): MobileAgentDeviceRpcClient;
   getActiveLocalLoopService(): MobileAgentLoopService | undefined;
   getLocalLoopService(): Promise<MobileAgentLoopService>;
+  getDefaultModel?(definitionId: string): Promise<AgentModelConfig | undefined>;
   localPeerId: string;
   storage: MobileAgentStorage;
   syncConversation(peerId: string, conversationId: string, signal: AbortSignal): Promise<void>;
@@ -147,9 +151,11 @@ export class MobileRemoteExecutionAdapter {
           callOptions.signal,
         );
         const service = await options.getLocalLoopService();
+        callOptions.signal.throwIfAborted();
         const result = await service.executePreparedMessage(
           {
             ...request.provenance,
+            ...(request.modelConfig && { modelConfig: request.modelConfig }),
             ...(request.sendMode === undefined ? {} : { sendMode: request.sendMode }),
             ...(attachment === undefined ? {} : { attachment }),
             message: request.message,
@@ -181,7 +187,11 @@ export class MobileRemoteExecutionAdapter {
           const { messageId: _messageId, turnId: _turnId, originNodeId: _originNodeId, timestamp: _timestamp, ...userMessage } = replacement;
           pending = { userMessage };
         }
+        // Keep the admission reply even if stop is pressed in flight. A late
+        // run must be cancelled by its own handle, not by conversation.
+        callOptions.signal.throwIfAborted();
         const accepted = await client.runTurn({
+          ...(request.modelConfig && { modelConfig: request.modelConfig }),
           conversationId: request.provenance.conversationId,
           definitionId: request.provenance.definitionId,
           message: request.message,
@@ -189,15 +199,20 @@ export class MobileRemoteExecutionAdapter {
           requestId: request.provenance.requestId,
           turnId: request.provenance.turnId,
           ...pending,
-        }, { signal: callOptions.signal });
-        this.branchAcceptances.get(request.provenance.requestId)?.();
-        callOptions.onRunAccepted?.();
-        await this.trackRemoteRun({
-          client,
-          conversationId: request.provenance.conversationId,
-          peerId: request.target.peerId,
-          runId: accepted.runId,
-        }, callOptions.signal);
+        });
+        await this.trackRemoteRun(
+          {
+            client,
+            conversationId: request.provenance.conversationId,
+            peerId: request.target.peerId,
+            runId: accepted.runId,
+          },
+          callOptions.signal,
+          () => {
+            this.branchAcceptances.get(request.provenance.requestId)?.();
+            callOptions.onRunAccepted?.();
+          },
+        );
         return { runId: accepted.runId };
       },
       continueLocal: async (request, callOptions) => {
@@ -205,6 +220,7 @@ export class MobileRemoteExecutionAdapter {
           request.provenance.conversationId,
           request.provenance.requestId,
           callOptions.signal,
+          request.modelConfig,
         );
         if (result.error) throw result.error;
         return { runId: result.runId };
@@ -213,6 +229,7 @@ export class MobileRemoteExecutionAdapter {
         if (request.target.kind !== 'remote') throw new Error('mobile_remote_target_required');
         const client = options.createRemoteClient(request.target.peerId);
         const accepted = await client.continueConversation({
+          ...(request.modelConfig && { modelConfig: request.modelConfig }),
           conversationId: request.provenance.conversationId,
           requestId: request.provenance.requestId,
         }, { signal: callOptions.signal });
@@ -221,6 +238,7 @@ export class MobileRemoteExecutionAdapter {
       },
       retryLocal: async (request, callOptions) => {
         const result = await (await options.getLocalLoopService()).retryMessage(request.provenance.conversationId, {
+          ...(request.modelConfig && { modelConfig: request.modelConfig }),
           newTurnId: request.provenance.turnId,
           requestId: request.provenance.requestId,
           retryTurnId: request.sourceTurnId,
@@ -244,6 +262,7 @@ export class MobileRemoteExecutionAdapter {
         if (request.target.kind !== 'remote') throw new Error('mobile_remote_target_required');
         const client = options.createRemoteClient(request.target.peerId);
         const response = await client.retryTurn({
+          ...(request.modelConfig && { modelConfig: request.modelConfig }),
           conversationId: request.provenance.conversationId,
           definitionId: request.provenance.definitionId,
           newTurnId: request.provenance.turnId,
@@ -340,11 +359,12 @@ export class MobileRemoteExecutionAdapter {
     onRunAccepted?: () => void,
   ): Promise<RemoteAgentExecutionResult> {
     const { generation } = this.coordinator.getSnapshot(conversationId);
-    const definitionId = await this.definitionId(conversationId, signal);
+    const { definitionId, modelConfig } = await this.executionSelection(conversationId, generation, signal);
     const target = this.currentTarget(conversationId, generation);
     // Once admitted, only an explicit cancel or target change owns the run lifetime.
     return this.coordinator.execute({
       target,
+      ...(modelConfig && { modelConfig }),
       provenance: this.coordinator.prepareProvenance({
         conversationId,
         definitionId,
@@ -370,15 +390,11 @@ export class MobileRemoteExecutionAdapter {
 
   public async executeBranch(request: ConversationForkRequest): Promise<RemoteAgentExecutionResult> {
     const { generation } = this.coordinator.getSnapshot(request.targetConversationId);
-    const conversation = await this.options.storage.getConversationMeta(request.targetConversationId);
-    if (!conversation) throw new Error('conversation_branch_target_missing');
+    const conversation = await this.executionSelection(request.targetConversationId, generation);
     const target = this.currentTarget(request.targetConversationId, generation);
-    if (target.kind === 'remote') {
-      await this.options.syncConversation(target.peerId, request.targetConversationId, new AbortController().signal);
-      this.currentTarget(request.targetConversationId, generation);
-    }
     return this.coordinator.execute({
       target,
+      ...(conversation.modelConfig && { modelConfig: conversation.modelConfig }),
       provenance: this.coordinator.prepareProvenance({
         conversationId: request.targetConversationId,
         definitionId: conversation.definitionId,
@@ -391,7 +407,7 @@ export class MobileRemoteExecutionAdapter {
 
   public async continueConversation(conversationId: string, requestId: string, signal?: AbortSignal): Promise<void> {
     const { generation } = this.coordinator.getSnapshot(conversationId);
-    const definitionId = await this.definitionId(conversationId, signal);
+    const { definitionId, modelConfig } = await this.executionSelection(conversationId, generation, signal);
     this.currentTarget(conversationId, generation);
     const page = await this.options.storage.getMessagePage(conversationId, { limit: 1, direction: 'backward', maxBytes: 256 * 1024 });
     signal?.throwIfAborted();
@@ -399,6 +415,7 @@ export class MobileRemoteExecutionAdapter {
     if (page.reset || !page.items.length) throw new Error('conversation_continue_unavailable');
     await this.coordinator.continueConversation({
       target,
+      ...(modelConfig && { modelConfig }),
       provenance: this.coordinator.prepareProvenance({
         conversationId,
         definitionId,
@@ -413,11 +430,12 @@ export class MobileRemoteExecutionAdapter {
     signal?: AbortSignal,
   ): Promise<AgentConversationRetryTurnResponse> {
     const { generation } = this.coordinator.getSnapshot(request.conversationId);
-    const definitionId = await this.definitionId(request.conversationId, signal);
+    const { definitionId, modelConfig } = await this.executionSelection(request.conversationId, generation, signal);
     const target = this.currentTarget(request.conversationId, generation);
     const fingerprint = this.retryFingerprint(target, request.conversationId, request.turnId, request.newTurnId);
     await this.coordinator.retry({
       target,
+      ...(modelConfig && { modelConfig }),
       provenance: this.coordinator.prepareProvenance({
         conversationId: request.conversationId,
         definitionId,
@@ -457,6 +475,30 @@ export class MobileRemoteExecutionAdapter {
     });
     const target = this.currentTarget(conversationId, snapshot.generation);
     await this.coordinator.cancel({ target, provenance }, { signal });
+  }
+
+  private async executionSelection(conversationId: string, generation: number, signal?: AbortSignal) {
+    signal?.throwIfAborted();
+    const metadata = await this.options.storage.getConversationMeta(conversationId);
+    if (!metadata) throw new Error(`mobile_conversation_not_found:${conversationId}`);
+    const override = metadata.instanceDelta?.modelConfig;
+    if (override !== undefined) assertAgentModelConfig(override);
+    let modelConfig = override ?? await this.options.getDefaultModel?.(metadata.definitionId);
+    signal?.throwIfAborted();
+    // Pin an implicit default before the first remote sync. A later device
+    // opening this conversation must see the same owner, not its own default.
+    if (override === undefined && modelConfig?.ownerPeerId && this.currentTarget(conversationId, generation).kind === 'remote') {
+      modelConfig = await saveConversationModel(
+        this.options.storage,
+        conversationId,
+        this.options.localPeerId,
+        modelConfig,
+        `mobile-model:${this.options.createId()}`,
+        { onlyIfUnset: true },
+      );
+      signal?.throwIfAborted();
+    }
+    return { definitionId: metadata.definitionId, modelConfig };
   }
 
   private async definitionId(conversationId: string, signal?: AbortSignal): Promise<string> {
@@ -676,7 +718,7 @@ export class MobileRemoteExecutionAdapter {
     return target;
   }
 
-  private async trackRemoteRun(input: ActiveRemoteRun, signal: AbortSignal): Promise<void> {
+  private async trackRemoteRun(input: ActiveRemoteRun, signal: AbortSignal, onAccepted?: () => void): Promise<void> {
     const poll = new AbortController();
     const abort = () => {
       poll.abort(signal.reason);
@@ -686,6 +728,8 @@ export class MobileRemoteExecutionAdapter {
     const run = { ...input, poll };
     this.activeRemoteRuns.set(run.runId, run);
     try {
+      signal.throwIfAborted();
+      onAccepted?.();
       await waitForRemoteRun(run.client, run.runId, poll.signal, () => this.options.syncConversation(run.peerId, run.conversationId, poll.signal));
     } catch (error) {
       if (signal.aborted || !poll.signal.aborted) throw error;

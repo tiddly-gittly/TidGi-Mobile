@@ -98,7 +98,7 @@ export class MobileConversationEditingStore {
         conversationId: input.targetConversationId,
         originNodeId,
         timestamp: Date.now(),
-        patch: { definitionId: meta?.definitionId ?? 'memeloop:general-assistant', title: meta?.title ?? '' },
+        patch: { definitionId: meta?.definitionId ?? 'memeloop:general-assistant', title: meta?.title ?? '', executionPeerId: meta?.executionPeerId ?? originNodeId },
       });
       async function* prefix(): AsyncGenerator<ChatMessage> {
         let cursor: ConversationMessageCursor | undefined;

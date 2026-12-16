@@ -14,7 +14,6 @@ import type {
   AgentConversationRetryTurnRequest,
   AgentConversationRetryTurnResponse,
   AgentConversationUpdate,
-  AgentDefinition,
   AgentInstanceClient,
   AgentRuntimeView,
   ChatMessage,
@@ -29,7 +28,7 @@ const MOBILE_RESIDENT_BYTE_LIMIT = 256 * 1024;
 const MOBILE_RESIDENT_MESSAGE_PROJECTION_LIMIT = 124 * 1024;
 
 export interface MobileAgentSessionExecutor {
-  resolveDefinition?(definitionId: string, signal?: AbortSignal): Promise<Pick<AgentDefinition, 'id' | 'name'> | null>;
+  isRemote?(conversationId: string): boolean;
   cancel(conversationId: string, signal?: AbortSignal): Promise<void>;
   continueConversation?(conversationId: string, requestId: string, signal?: AbortSignal): Promise<void>;
   delete(request: AgentConversationDeleteTurnRequest, signal?: AbortSignal): Promise<AgentConversationDeleteTurnResponse>;
@@ -94,10 +93,12 @@ export function createMobileAgentSessionClients(
     for (const listener of statusListeners.get(agentId) ?? []) listener({ status });
   };
   const runtimeView = async (agentId: string, signal?: AbortSignal): Promise<AgentRuntimeView> => {
-    const metadata = await storage.getConversationMeta(agentId);
+    const metadata = await storage.getConversationMeta(agentId, { signal });
     if (!metadata) throw new Error(`mobile_conversation_not_found:${agentId}`);
-    const profile = executor.resolveDefinition
-      ? await executor.resolveDefinition(metadata.definitionId, signal)
+    // A remote definition may exist only on the execution host. Its display
+    // name must not block the controller's initial local message page.
+    const profile = executor.isRemote?.(agentId)
+      ? { id: metadata.definitionId, name: metadata.title || metadata.definitionId }
       : getBuiltinLoopProfiles().find(candidate => candidate.id === metadata.definitionId) ?? await storage.getAgentDefinition(metadata.definitionId);
     if (!profile) throw new Error(`mobile_agent_definition_not_found:${metadata.definitionId}`);
     return {

@@ -3,9 +3,10 @@ import { DeviceNetworkSettings } from '../DeviceNetworkSettings';
 jest.mock('../ConversationDefaultSettings', () => ({ ConversationDefaultSettings: () => null }));
 
 const mockRequestInvite = jest.fn(() => Promise.resolve());
-const mockRequestLocal = jest.fn(() => Promise.resolve());
+const mockRequestLocal = jest.fn(() => Promise.resolve({ status: 'pending' }));
 const mockConnectAddress = jest.fn(() => Promise.resolve());
 const mockAccept = jest.fn(() => Promise.resolve());
+const mockShare = jest.fn((_id: string, _value: boolean) => Promise.resolve());
 const mockRefresh = jest.fn(() => Promise.resolve());
 const mockScan = jest.fn();
 let mockFocus: { field?: string } = {};
@@ -23,6 +24,7 @@ jest.mock('react-native-paper', () => ({
   Chip: 'Chip',
   Divider: 'Divider',
   SegmentedButtons: 'SegmentedButtons',
+  Switch: 'Switch',
   Text: 'Text',
   TextInput: 'TextInput',
   useTheme: () => ({ colors: { error: 'red' } }),
@@ -38,14 +40,24 @@ jest.mock('../../../../hooks/useQRCodeScanner', () => ({
   },
 }));
 jest.mock('../../../../services/DeviceNetworkService/useDeviceNetwork', () => ({ useDeviceNetwork: () => mockNetwork }));
-jest.mock('../../../../services/DeviceNetworkService', () => ({ deviceNetworkService: {} }));
+jest.mock('../../../../services/DeviceNetworkService', () => ({
+  deviceNetworkService: { isModelSharingEnabled: () => Promise.resolve(false), setModelSharing: (peerId: string, enabled: boolean) => mockShare(peerId, enabled) },
+}));
 jest.mock(
   '../../../../services/DeviceNetworkService/cloudConfig',
   () => ({ loadCloudConfig: () => Promise.resolve(undefined), applyAndSaveCloudConfig: jest.fn(), clearCloudConfig: jest.fn() }),
 );
 jest.mock('../../focus', () => ({ useConfigFocus: () => mockFocus }));
 interface TestNode {
-  props: { testID?: string; children?: React.ReactNode; disabled?: boolean; onPress(): void; onChangeText(value: string): void; onValueChange(value: string): void };
+  props: {
+    testID?: string;
+    children?: React.ReactNode;
+    disabled?: boolean;
+    value?: boolean;
+    onPress(): void;
+    onChangeText(value: string): void;
+    onValueChange(value: boolean): void;
+  };
   findAll(predicate: (node: TestNode) => boolean): TestNode[];
   findByProps(props: Record<string, unknown>): TestNode;
   findAllByProps(props: Record<string, unknown>): TestNode[];
@@ -101,6 +113,30 @@ async function render() {
 }
 
 describe('mobile device network settings', () => {
+  it('shows the introducer and confirms a relay-only pairing without another approval', async () => {
+    const multiaddrs = ['/p2p/desktop/p2p-circuit/p2p/worker'];
+    mockNetwork.devices = [{
+      peerId: 'worker',
+      displayName: 'Worker',
+      platform: 'cli',
+      trusted: false,
+      introducedBy: { peerId: 'desktop', displayName: 'Desktop' },
+      trustMode: 'local-pairing',
+      reachability: { state: 'nearby', paths: ['relay'] },
+      multiaddrs,
+    }];
+    mockRequestLocal.mockResolvedValueOnce({ status: 'accepted' });
+    await render();
+    const nearby = byId('device-network-nearby-devices');
+    expect(nearby.findAllByProps({ children: 'DeviceNetwork.IntroducedBy' })).not.toHaveLength(0);
+    await flush(() => {
+      nearby.findByProps({ children: 'DeviceNetwork.Pair' }).props.onPress();
+    });
+    expect(mockRequestLocal).toHaveBeenCalledWith('worker', { multiaddrs });
+    expect(mockAccept).not.toHaveBeenCalled();
+    expect(view.root.findAllByProps({ children: 'DeviceNetwork.Paired' })).not.toHaveLength(0);
+  });
+
   it('offers nearby pairing in the main view with the resolved WebSocket address', async () => {
     const multiaddrs = ['/ip4/192.168.1.10/tcp/18181/ws/p2p/desktop'];
     mockNetwork.discoveryStatus = 'scanning';
@@ -257,6 +293,38 @@ describe('mobile device network settings', () => {
       confirm.props.onPress();
     });
     expect(mockAccept).toHaveBeenCalledWith('session');
+    expect(mockShare).not.toHaveBeenCalled();
     expect(view.root.findAllByType('Text').some(text => text.props.children === 'DeviceNetwork.AcceptedLocally')).toBe(true);
+  });
+
+  it('grants model access only after explicit consent and successful local confirmation', async () => {
+    mockNetwork.pairingSessions = [{ sessionId: 's', status: 'pending', confirmCode: '123456', remotePeerId: 'desktop', remoteDeviceName: 'Desktop', direction: 'inbound' }];
+    await render();
+    expect(byId('share-models-s').props.value).toBe(false);
+    await flush(() => {
+      byId('share-models-s').props.onValueChange(true);
+    });
+    expect(mockShare).not.toHaveBeenCalled();
+    await flush(() => {
+      view.root.findByProps({ children: 'DeviceNetwork.ConfirmMatchingCode' }).props.onPress();
+    });
+    expect(mockShare).toHaveBeenCalledWith('desktop', true);
+    expect(mockShare.mock.invocationCallOrder[0]).toBeGreaterThan(mockAccept.mock.invocationCallOrder[0]);
+  });
+
+  it('offers sharing for local pairings but never for an account-only peer', async () => {
+    mockNetwork.devices = ['local-pairing', 'cloud-account'].map(trustMode => ({
+      peerId: trustMode,
+      displayName: trustMode,
+      trustMode,
+      trusted: true,
+      reachability: { state: 'online' },
+    }));
+    await render();
+    expect(view.root.findAllByType('Switch')).toHaveLength(1);
+    await flush(() => {
+      byId('share-models-local-pairing').props.onValueChange(true);
+    });
+    expect(mockShare).toHaveBeenCalledWith('local-pairing', true);
   });
 });

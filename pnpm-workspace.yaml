@@ -3,8 +3,8 @@ packages:
   - plugins
 
 overrides:
-  '@memeloop/libp2p': 0.3.6
-  memeloop: 0.3.20
+  '@memeloop/libp2p': 0.3.8
+  memeloop: 0.3.23
   '@memeloop/react-ui': 0.2.21
 
 allowBuilds:
@@ -24,9 +24,9 @@ peerDependencyRules:
     memeloop: '>=0.3.0'
 
 minimumReleaseAgeExclude:
-  - memeloop@0.3.0 || 0.3.1 || 0.3.9 || 0.3.10 || 0.3.11 || 0.3.15 || 0.3.16 || 0.3.17 || 0.3.18 || 0.3.19 || 0.3.20
+  - memeloop@0.3.23
   - '@memeloop/react-ui@0.2.0 || 0.2.1 || 0.2.2 || 0.2.8 || 0.2.9 || 0.2.10 || 0.2.11 || 0.2.12 || 0.2.14 || 0.2.15 || 0.2.17 || 0.2.18 || 0.2.19 || 0.2.21'
-  - '@memeloop/libp2p@0.3.0 || 0.3.2 || 0.3.3 || 0.3.4 || 0.3.5 || 0.3.6'
+  - '@memeloop/libp2p@0.3.8'
   - 'memeloop-cli@0.3.5'
   - expo-tiddlywiki-filesystem-android-external-storage@2.12.3 || 2.12.4
 

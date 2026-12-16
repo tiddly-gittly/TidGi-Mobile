@@ -27,7 +27,6 @@ import {
   createAgentDeviceRpcClient,
   createConversationEditingAdapter,
   type Device,
-  getBuiltinLoopProfiles,
   type GoalClient,
   type RemoteAgentExecutionTarget,
 } from 'memeloop/mobile';
@@ -45,6 +44,7 @@ import { mobileAgentStorage } from '../../services/AgentStorageService';
 import { mobileConversationBindings } from '../../services/ConversationEntryService';
 import { selectConversationEntry } from '../../services/ConversationEntryService/entrySelection';
 import { deviceNetworkService } from '../../services/DeviceNetworkService';
+import { loadAISettings } from '../../services/ExternalAPIService/config';
 import { createSecureDurableId } from '../../services/SecureIdService';
 import { useConfigStore } from '../../store/config';
 import { navigationReference } from '../../utils/RootNavigation';
@@ -57,6 +57,8 @@ import {
   releaseMobilePickedAttachment,
 } from './attachmentAdapter';
 import { MobileConversationDirectoryController, mobileConversationDirectoryErrorMessageKey } from './conversationDirectory';
+import { ConversationModelPicker } from './ConversationModelPicker';
+import { defaultConversationModel } from './conversationModels';
 import { ConversationSettings } from './ConversationSettings';
 import { resolveMobileAgentErrorPresentation } from './errorPresentation';
 import { getMobileExecutionRuntime } from './executionRuntime';
@@ -65,7 +67,14 @@ import { exportStoredMessage } from './messageExport';
 import { RemoteAgentPicker } from './RemoteAgentPicker';
 import { mobileExecutionTarget, MobileRemoteExecutionAdapter } from './remoteExecutionAdapter';
 import { useConversationBranches } from './useConversationBranches';
-import { LOCAL_EXECUTION_TARGET_ID, REMOTE_EXECUTION_TARGET_PREFIX, selectMobileExecutionTarget, useExecutionTargetSelection } from './useExecutionTargetSelection';
+import {
+  LOCAL_EXECUTION_TARGET_ID,
+  persistMobileExecutionTarget,
+  REMOTE_EXECUTION_TARGET_PREFIX,
+  restoredExecutionTargetId,
+  selectMobileExecutionTarget,
+  useExecutionTargetSelection,
+} from './useExecutionTargetSelection';
 import { useWorkflowAvailability } from './useLocalGoalAvailability';
 import { useMobileExecutionSnapshot } from './useMobileExecutionSnapshot';
 import { useMobileParticipants } from './useMobileParticipants';
@@ -92,21 +101,28 @@ function createPortableRequestId(): string {
   return createSecureDurableId('mobile-rpc-request');
 }
 
+async function syncExecutionConversation(peerId: string, conversationId: string, signal?: AbortSignal): Promise<void> {
+  const result = await deviceNetworkService.syncWithDevice(peerId, { conversationIds: [conversationId], signal });
+  if (!result.complete) throw new Error('conversation_sync_incomplete');
+}
+
 function safeAgentFailure(error: unknown): AgentRunFailure {
   return error instanceof AgentRunFailure ? error : new AgentRunFailure(agentRunErrorFromUnknown(error));
 }
 
 interface AgentChatSessionProps {
   activeExecutionTargetId: string;
+  persistedId?: string;
   agentLoopDevices: readonly Device[];
   conversationId: string;
   localPeerId: string;
-  setActiveExecutionTargetId: (value: string) => void;
+  setActiveExecutionTargetId: (value: string, persisted?: boolean) => void;
   onConversationChange: (conversationId: string) => Promise<void>;
 }
 
 function AgentChatSession({
   activeExecutionTargetId,
+  persistedId,
   agentLoopDevices,
   conversationId,
   localPeerId,
@@ -129,11 +145,10 @@ function AgentChatSession({
       createRemoteClient: remoteClient,
       getActiveLocalLoopService: getActiveMobileAgentLoopService,
       getLocalLoopService: getLoopService,
+      getDefaultModel: id => defaultConversationModel(mobileAgentStorage, id, localPeerId, loadAISettings),
       localPeerId,
       storage: mobileAgentStorage,
-      syncConversation: async (peerId, targetConversationId, signal) => {
-        await deviceNetworkService.syncWithDevice(peerId, { conversationIds: [targetConversationId], signal });
-      },
+      syncConversation: syncExecutionConversation,
     });
     if (!adapter.getSnapshot(conversationId).target) adapter.switchTarget(conversationId, mobileExecutionTarget(activeExecutionTargetId));
     return adapter;
@@ -141,28 +156,27 @@ function AgentChatSession({
 
   const clients = useMemo(() =>
     createMobileAgentSessionClients(mobileAgentStorage, {
-      resolveDefinition: async (definitionId, signal) => {
-        const target = executionAdapter.getSnapshot(conversationId).target;
-        if (target?.kind === 'remote') {
-          const { definitions } = await remoteClient(target.peerId).getDefinitions({}, { signal });
-          return definitions.find(definition => definition.id === definitionId) ?? null;
-        }
-        return getBuiltinLoopProfiles().find(definition => definition.id === definitionId) ?? await mobileAgentStorage.getAgentDefinition(definitionId);
-      },
+      isRemote: id => executionAdapter.getSnapshot(id).target?.kind === 'remote',
       // The coordinator's snapshot owns run lifetime and late errors. The
       // composer can safely release a draft once its run has been admitted.
-      send: (targetConversationId, content, attachment, wikiTiddlers, signal, sendMode) =>
-        new Promise<void>((resolve, reject) => {
+      send: async (targetConversationId, content, attachment, wikiTiddlers, signal, sendMode) => {
+        const metadata = await mobileAgentStorage.getConversationMeta(targetConversationId, { signal });
+        const target = executionAdapter.getSnapshot(targetConversationId).target;
+        if (target && metadata && !metadata.executionPeerId) {
+          await persistMobileExecutionTarget(mobileAgentStorage, targetConversationId, localPeerId, target, createSecureDurableId('mobile-execution-host'));
+        }
+        return new Promise<void>((resolve, reject) => {
           void executionAdapter.execute(targetConversationId, content, attachment, wikiTiddlers, signal, sendMode, resolve).then(() => {
             resolve();
           }, reject);
-        }),
+        });
+      },
       cancel: (targetConversationId, signal) => executionAdapter.cancel(targetConversationId, signal),
       delete: (request, signal) => executionAdapter.delete(request, signal),
       retry: (request, signal) => executionAdapter.retry(request, signal),
       continueConversation: (id, requestId, signal) => executionAdapter.continueConversation(id, requestId, signal),
       subscribeToTransientMessages: observeActiveMobileAgentMessages,
-    }), [conversationId, executionAdapter, remoteClient]);
+    }), [executionAdapter, localPeerId]);
 
   const controller = useMemo(() =>
     new AgentSessionController({
@@ -177,7 +191,7 @@ function AgentChatSession({
   );
   useSessionResource(timelineController);
 
-  useExecutionTargetSelection(executionAdapter, conversationId, activeExecutionTargetId, setActiveExecutionTargetId);
+  useExecutionTargetSelection(executionAdapter, conversationId, activeExecutionTargetId, setActiveExecutionTargetId, persistedId);
 
   useEffect(() => {
     let mounted = true;
@@ -239,6 +253,7 @@ function AgentChatSessionView({
   const insets = useSafeAreaInsets();
   const [goalOpen, setGoalOpen] = useState(false);
   const [agentPickerOpen, setAgentPickerOpen] = useState(false);
+  const [modelPickerOpen, setModelPickerOpen] = useState(false);
   const [actionsOpen, setActionsOpen] = useState(false);
   const [bindingOpen, setBindingOpen] = useState(false);
   const [settingsMode, setSettingsMode] = useState<'prompt' | 'parameters'>();
@@ -248,10 +263,11 @@ function AgentChatSessionView({
     activeExecutionTargetId.startsWith(REMOTE_EXECUTION_TARGET_PREFIX)
       ? remoteClient(activeExecutionTargetId.slice(REMOTE_EXECUTION_TARGET_PREFIX.length))
       : undefined, [activeExecutionTargetId, remoteClient]);
-  useRemoteConversationSync(
+  const remoteSession = useRemoteConversationSync(
     isFocused ? settingsClient : undefined,
     conversationId,
     settingsClient ? activeExecutionTargetId.slice(REMOTE_EXECUTION_TARGET_PREFIX.length) : undefined,
+    snapshot.agent?.agentDefId,
   );
   const workflow = useWorkflowAvailability({
     conversationId,
@@ -259,6 +275,7 @@ function AgentChatSessionView({
     remoteClient: settingsClient,
     focused: isFocused,
     refreshKey: actionsOpen,
+    remoteRecovery: remoteSession.recovery,
   });
   const goalAvailable = workflow.goal;
   const sendModes = useMemo(() => workflow.sendModes?.map(mode => localizedMode(mode, t)), [workflow.sendModes, t]);
@@ -429,10 +446,18 @@ function AgentChatSessionView({
       }),
       disabled: !device.trusted,
     })),
-  ], [agentLoopDevices, localPeerId, t]);
+    ...(activeExecutionTargetId.startsWith(REMOTE_EXECUTION_TARGET_PREFIX) && !agentLoopDevices.some(device => remoteExecutionTargetId(device.peerId) === activeExecutionTargetId)
+      ? [{
+        value: mobileExecutionTarget(activeExecutionTargetId),
+        label: activeExecutionTargetId.slice(REMOTE_EXECUTION_TARGET_PREFIX.length),
+        description: t('DeviceNetwork.Reachability.offline'),
+        disabled: true,
+      }]
+      : []),
+  ], [activeExecutionTargetId, agentLoopDevices, localPeerId, t]);
   const { participants, composerDraft, participantError } = useMobileParticipants({
     conversationId,
-    name: snapshot.agent?.name,
+    name: remoteSession.name ?? snapshot.agent?.name,
     messages: snapshot.messages,
     localPeerId,
     controller,
@@ -449,7 +474,10 @@ function AgentChatSessionView({
     executionTargets,
     activeExecutionTarget: mobileExecutionTarget(activeExecutionTargetId),
     setExecutionTarget: async (target: RemoteAgentExecutionTarget, options?: { restartCurrentTurn?: boolean }) => {
-      selectMobileExecutionTarget(executionAdapter, conversationId, target, setActiveExecutionTargetId);
+      await persistMobileExecutionTarget(mobileAgentStorage, conversationId, localPeerId, target, createSecureDurableId('mobile-execution-host'));
+      selectMobileExecutionTarget(executionAdapter, conversationId, target, id => {
+        setActiveExecutionTargetId(id, true);
+      });
       if (!options?.restartCurrentTurn) return;
       const latestTurnId = await mobileAgentStorage.getLatestVisibleTurnId(conversationId);
       if (latestTurnId) await baseAdapter.retryTurn(latestTurnId);
@@ -469,6 +497,7 @@ function AgentChatSessionView({
     executionSnapshot.status,
     executionTargets,
     loadVisibleAttachments,
+    localPeerId,
     sessionStartError,
     setActiveExecutionTargetId,
   ]);
@@ -535,7 +564,7 @@ function AgentChatSessionView({
           client={settingsClient}
           createConversationId={() => createSecureDurableId('mobile-conversation')}
           syncConversation={async (id, signal) => {
-            await deviceNetworkService.syncWithDevice(activeExecutionTargetId.slice(REMOTE_EXECUTION_TARGET_PREFIX.length), { conversationIds: [id], signal });
+            await syncExecutionConversation(activeExecutionTargetId.slice(REMOTE_EXECUTION_TARGET_PREFIX.length), id, signal);
           }}
           onCreated={onConversationChange}
           onClose={() => {
@@ -567,8 +596,21 @@ function AgentChatSessionView({
           }}
         />
       )}
+      {modelPickerOpen && (
+        <ConversationModelPicker
+          key={activeExecutionTargetId}
+          client={settingsClient}
+          conversationId={conversationId}
+          localPeerId={localPeerId}
+          onClose={() => {
+            setModelPickerOpen(false);
+          }}
+        />
+      )}
       {settingsMode && (
         <ConversationSettings
+          key={activeExecutionTargetId}
+          localPeerId={localPeerId}
           conversationId={conversationId}
           client={settingsClient}
           getLoopService={getLoopService}
@@ -636,7 +678,7 @@ function AgentChatSessionView({
                     const { conversation } = await settingsClient.getMainConversation({});
                     if (!conversation) throw new Error(t('AgentChat.NoMainConversation'));
                     const peerId = activeExecutionTargetId.slice(REMOTE_EXECUTION_TARGET_PREFIX.length);
-                    await deviceNetworkService.syncWithDevice(peerId, { conversationIds: [conversation.conversationId] });
+                    await syncExecutionConversation(peerId, conversation.conversationId);
                     await onConversationChange(conversation.conversationId);
                   })().catch((error: unknown) => {
                     setMainConversationError(safeAgentFailure(error));
@@ -657,6 +699,14 @@ function AgentChatSessionView({
                 }}
               />
             )}
+            <Menu.Item
+              leadingIcon='brain'
+              title={t('AgentChat.ChooseModel')}
+              onPress={() => {
+                setActionsOpen(false);
+                setModelPickerOpen(true);
+              }}
+            />
             <Menu.Item
               leadingIcon='tune-variant'
               title={t('AgentChat.ModelParameters')}
@@ -711,7 +761,14 @@ export const AgentChat: FC<StackScreenProps<RootStackParameterList, 'AgentChat'>
   const [historyOpen, setHistoryOpen] = useState(false);
   const [localPeerId, setLocalPeerId] = useState<string>();
   const [agentLoopDevices, setAgentLoopDevices] = useState<Device[]>([]);
-  const [activeExecutionTargetId, setActiveExecutionTargetId] = useState(LOCAL_EXECUTION_TARGET_ID);
+  const [selection, setSelection] = useState<{ conversationId: string; targetId: string; persistedId?: string }>();
+  const setActiveExecutionTargetId = useCallback((targetId: string, persisted = false) => {
+    setSelection(current =>
+      current?.conversationId !== conversationId || (current.targetId === targetId && (!persisted || current.persistedId === targetId))
+        ? current
+        : { ...current, targetId, ...(persisted ? { persistedId: targetId } : {}) }
+    );
+  }, [conversationId]);
   const [initializationError, setInitializationError] = useState<Error>();
   const resolvedEntry = useRef<{ key: string; conversationId: string } | undefined>(undefined);
   const entryKey = JSON.stringify([route.key, route.params?.entryKey, route.params?.conversationId]);
@@ -723,6 +780,21 @@ export const AgentChat: FC<StackScreenProps<RootStackParameterList, 'AgentChat'>
     directoryController.getSnapshot,
   );
   const directoryErrorMessageKey = mobileConversationDirectoryErrorMessageKey(directory.error);
+  const directoryPeerId = directory.items.find(item => item.conversationId === conversationId)?.executionPeerId;
+  useEffect(() => {
+    if (!localPeerId || !conversationId) return;
+    let current = true;
+    void mobileAgentStorage.getConversationMeta(conversationId).then(meta => {
+      if (!current) return;
+      const targetId = restoredExecutionTargetId(localPeerId, meta?.executionPeerId);
+      setSelection({ conversationId, targetId, ...(meta?.executionPeerId ? { persistedId: targetId } : {}) });
+    }).catch((error: unknown) => {
+      if (current) setInitializationError(safeAgentFailure(error));
+    });
+    return () => {
+      current = false;
+    };
+  }, [conversationId, localPeerId, directoryPeerId]);
 
   useEffect(() => () => {
     directoryController.dispose();
@@ -755,7 +827,7 @@ export const AgentChat: FC<StackScreenProps<RootStackParameterList, 'AgentChat'>
                 eventId: createSecureDurableId('mobile-metadata'),
                 kind: 'metadataPatch',
                 originNodeId: identity.peerId,
-                patch: { definitionId: DEFAULT_AGENT_DEFINITION_ID, isUserInitiated: true, title: t('AgentChat.NewConversationTitle') },
+                patch: { definitionId: DEFAULT_AGENT_DEFINITION_ID, executionPeerId: identity.peerId, isUserInitiated: true, title: t('AgentChat.NewConversationTitle') },
                 timestamp: Date.now(),
               });
               return id;
@@ -794,7 +866,7 @@ export const AgentChat: FC<StackScreenProps<RootStackParameterList, 'AgentChat'>
       eventId: createSecureDurableId('mobile-metadata'),
       kind: 'metadataPatch',
       originNodeId: localPeerId,
-      patch: { definitionId: DEFAULT_AGENT_DEFINITION_ID, isUserInitiated: true, title: t('AgentChat.NewConversationTitle') },
+      patch: { definitionId: DEFAULT_AGENT_DEFINITION_ID, executionPeerId: localPeerId, isUserInitiated: true, title: t('AgentChat.NewConversationTitle') },
       timestamp: Date.now(),
     });
     await directoryController.refresh();
@@ -905,10 +977,11 @@ export const AgentChat: FC<StackScreenProps<RootStackParameterList, 'AgentChat'>
           </Dialog.Actions>
         </Dialog>
       </Portal>
-      {localPeerId
+      {localPeerId && selection?.conversationId === conversationId
         ? (
           <AgentChatSession
-            activeExecutionTargetId={activeExecutionTargetId}
+            activeExecutionTargetId={selection.targetId}
+            persistedId={selection.persistedId}
             agentLoopDevices={agentLoopDevices}
             conversationId={conversationId}
             localPeerId={localPeerId}

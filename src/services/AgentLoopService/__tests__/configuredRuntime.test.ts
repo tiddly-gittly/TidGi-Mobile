@@ -53,6 +53,7 @@ jest.mock('..', () => ({
 }));
 
 import { getConfiguredMobileAgentLoopService, restoreConfiguredMobileGoals } from '../configuredRuntime';
+import { localModelAccounts } from '../localModelAccounts';
 
 describe('configured mobile goal startup', () => {
   beforeEach(() => {
@@ -78,6 +79,51 @@ describe('configured mobile goal startup', () => {
       baseURL: 'https://provider.example/v1',
       apiKey: 'configured-key',
     });
+  });
+
+  it('advertises only native account labels and portable routes, without key or endpoint', async () => {
+    const settings = await mockLoadSettings();
+    const id = 'provider-40c8c30b-bd67-417b-9108-32f4251b489f';
+    settings.providers.push({ ...settings.providers[0], id, name: 'My OpenAI account', catalogProviderId: 'openai' });
+    const { createDeviceModelStreamHandler, listDeviceModelAccounts } = jest.requireActual<typeof import('memeloop/mobile')>('memeloop/mobile');
+    const handler = createDeviceModelStreamHandler({
+      isSharedWith: peer => peer === 'desktop',
+      listAccounts: () => Promise.resolve(localModelAccounts(settings)),
+      resolveLocal: jest.fn(),
+    });
+    const frames: Uint8Array[] = [];
+    const close = () => Promise.resolve();
+    const directory = await listDeviceModelAccounts({
+      openStream: () =>
+        Promise.resolve({
+          source: {
+            async *[Symbol.asyncIterator]() {
+              for (const frame of frames) yield await Promise.resolve(frame);
+            },
+          },
+          sink: source =>
+            handler({
+              remotePeerId: 'desktop',
+              stream: {
+                source,
+                async sink(parts) {
+                  for await (const part of parts) frames.push(part);
+                },
+                abort: close,
+                close,
+              },
+            }),
+          abort: close,
+          close,
+        }),
+    }, 'phone');
+    expect(directory.map(account => account.providerId)).toEqual(['configured-provider', id]);
+    expect(directory[1]).toMatchObject({
+      providerId: id,
+      catalogProvider: { id, name: 'My OpenAI account' },
+      models: [{ modelId: 'selected-model', wireModelId: 'provider-model', apiMode: 'responses' }],
+    });
+    expect(JSON.stringify(directory)).not.toMatch(/configured-key|provider\.example|baseUrl|apiKey|secretRef/iu);
   });
 
   it('keeps provider startup lazy when this device has no active goals', async () => {
@@ -145,13 +191,20 @@ describe('configured mobile goal startup', () => {
     expect(mockInitializeService.mock.calls[1][0]).not.toBe(firstIdentity);
   });
 
-  it('retains pending goals until a provider is configured and reports missing configuration to direct chat calls', async () => {
+  it('can restore a peer-backed conversation without local credentials, but never sends through an unconfigured provider', async () => {
     mockListActive.mockResolvedValue({ items: [{ conversationId: 'goal' }] });
     mockLoadConfig.mockResolvedValue(null);
     mockLoadSettings.mockResolvedValue({ version: 2, providers: [] });
     await restoreConfiguredMobileGoals();
-    expect(mockInitializeService).not.toHaveBeenCalled();
-    await expect(getConfiguredMobileAgentLoopService()).rejects.toThrow('provider key required');
+    expect(mockInitializeService).toHaveBeenCalledTimes(1);
+    const [provider, , , , route, registry, context] = mockRuntimeConstructor.mock.calls[0];
+    expect(route).toBeNull();
+    expect((registry as import('memeloop/mobile').ProviderRegistryResolver).list()).toEqual([]);
+    expect((context as { resolvePeerModelRoute: unknown }).resolvePeerModelRoute).toBeInstanceOf(Function);
+    expect(() => {
+      (provider as { chat(): void }).chat();
+    }).toThrow('provider key required');
+    expect(mockProviderFactory).not.toHaveBeenCalled();
   });
 });
 

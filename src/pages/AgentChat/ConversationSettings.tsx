@@ -1,12 +1,15 @@
 import { getReasoningEffortLabels, NativeModelParameterFields, NativePromptExecutionInspector, type NativePromptExecutionInspectorHandle } from '@memeloop/react-ui/native';
 import type { AgentDeviceRpcClient, ConversationModelParameters, PromptPreviewPreparedExecution } from 'memeloop/mobile';
-import { PromptPreviewAuditSessionStore } from 'memeloop/mobile';
+import { assertAgentModelConfig, PromptPreviewAuditSessionStore } from 'memeloop/mobile';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Modal, ScrollView, StyleSheet, View } from 'react-native';
 import { ActivityIndicator, Appbar, Button, Text, useTheme } from 'react-native-paper';
 import type { MobileAgentLoopService } from '../../services/AgentLoopService';
+import { resolveMobileCatalogModel } from '../../services/AgentLoopService/modelRoutes';
+import { mobileAgentStorage } from '../../services/AgentStorageService';
 import { createSecureDurableId } from '../../services/SecureIdService';
+import { saveConversationModel } from './conversationModels';
 
 const styles = StyleSheet.create({
   container: { flex: 1 },
@@ -14,8 +17,9 @@ const styles = StyleSheet.create({
   scroll: { flex: 1 },
 });
 
-export function ConversationSettings({ conversationId, client, getLoopService, mode, onClose }: {
+export function ConversationSettings({ conversationId, localPeerId, client, getLoopService, mode, onClose }: {
   conversationId: string;
+  localPeerId: string;
   client?: AgentDeviceRpcClient;
   getLoopService: () => Promise<MobileAgentLoopService>;
   mode: 'prompt' | 'parameters';
@@ -27,6 +31,7 @@ export function ConversationSettings({ conversationId, client, getLoopService, m
   const [model, setModel] = useState<ConversationModelParameters>();
   const [busy, setBusy] = useState(true);
   const [failed, setFailed] = useState(false);
+  const remoteParameters = useRef(false);
   const inspectorReference = useRef<NativePromptExecutionInspectorHandle>(null);
   const store = useMemo(() =>
     new PromptPreviewAuditSessionStore({
@@ -44,6 +49,23 @@ export function ConversationSettings({ conversationId, client, getLoopService, m
     };
     void (async () => {
       if (mode === 'parameters') {
+        // A newly picked model may not have reached the execution host yet.
+        // Explicit owners are editable here even for a remote-only definition.
+        const meta = await mobileAgentStorage.getConversationMeta(conversationId, { signal: abort.signal });
+        if (!meta) throw new Error('mobile_conversation_not_found');
+        const override = meta.instanceDelta?.modelConfig;
+        if (override !== undefined) assertAgentModelConfig(override);
+        abort.signal.throwIfAborted();
+        remoteParameters.current = Boolean(client && !override?.ownerPeerId);
+        if (client && override?.ownerPeerId) {
+          const { accounts } = await client.listExecutionModels({ conversationId, definitionId: meta.definitionId }, { signal: abort.signal });
+          const account = accounts.find(item => item.ownerPeerId === override.ownerPeerId && item.providerId === override.providerId);
+          const route = account?.models.find(item => item.modelId === override.modelId);
+          if (!route) throw new Error('peer_model_route_unavailable');
+          const catalog = account?.catalogProvider?.models.find(item => item.id === route.modelId || item.id === route.wireModelId);
+          if (!abort.signal.aborted) setModel({ selection: override, model: catalog ?? resolveMobileCatalogModel(override.providerId, route.wireModelId) });
+          return;
+        }
         const value = client
           ? await client.getConversationModelParameters({ conversationId }, { signal: abort.signal })
           : await (await getLoopService()).getConversationModelParameters(conversationId);
@@ -73,8 +95,9 @@ export function ConversationSettings({ conversationId, client, getLoopService, m
     setBusy(true);
     setFailed(false);
     try {
-      if (client) await client.setConversationModelParameters({ conversationId, selection: model.selection });
-      else await (await getLoopService()).setConversationModelParameters(conversationId, model.selection);
+      if (!client) await (await getLoopService()).setConversationModelParameters(conversationId, model.selection);
+      else if (remoteParameters.current) await client.setConversationModelParameters({ conversationId, selection: model.selection });
+      else await saveConversationModel(mobileAgentStorage, conversationId, localPeerId, model.selection, createSecureDurableId('model-parameters'), { expected: model.selection });
       onClose();
     } catch {
       setFailed(true);

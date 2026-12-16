@@ -1,4 +1,6 @@
 jest.mock('../lanDiscovery', () => ({ MobileLanDiscovery: jest.fn().mockImplementation(() => ({ start: jest.fn(), stop: jest.fn() })) }));
+jest.mock('../../AgentLoopService/localModelAccounts', () => ({}));
+jest.mock('../../ExternalAPIService/config', () => ({}));
 import type { DeviceConnectionGrant, TrustedDeviceRecord } from 'memeloop/device-network';
 
 const mockValues = new Map<string, string>();
@@ -52,6 +54,7 @@ jest.mock('@memeloop/libp2p/browser', () => ({
     start: () => Promise.resolve(),
     stop: () => Promise.resolve(),
     getTrustedDevice: (peerId: string) => mockTrusted.get(peerId),
+    listDevices: () => Promise.resolve([]),
     listCloudDeviceAddressPeerIds: () => [],
     syncWithDevice: mockSync,
     sendRpc: mockRpc,
@@ -62,6 +65,7 @@ jest.mock('@memeloop/libp2p/browser', () => ({
 }), { virtual: true });
 
 import { DeviceNetworkService } from '../index';
+import { createMobileModelSharing } from '../modelSharing';
 
 function trusted(peerId: string, trustMode: TrustedDeviceRecord['trustMode']): TrustedDeviceRecord {
   return { peerId, publicKeyMultibase: 'public-' + peerId, deviceName: peerId, platform: 'desktop', trustMode, createdAt: 1 };
@@ -82,6 +86,33 @@ function grant(expiresAt: number): DeviceConnectionGrant {
   };
 }
 let service: DeviceNetworkService;
+it('remembers a one-click introduction and reconnects the direct intermediary before a bare circuit', async () => {
+  const route = '/p2p/desktop/p2p-circuit/p2p/worker';
+  const direct = '/ip4/192.168.1.8/tcp/9000/ws/p2p/desktop';
+  const worker = trusted('worker', 'local-pairing');
+  const desktop = { ...trusted('desktop', 'local-pairing'), multiaddrs: [direct] };
+  mockTrusted.set('worker', worker);
+  mockTrusted.set('desktop', desktop);
+  mockRequestPairing.mockResolvedValueOnce({
+    sessionId: 'introduced',
+    status: 'accepted',
+    ...{
+      remotePeerId: 'worker',
+      remotePublicKeyMultibase: worker.publicKeyMultibase,
+      remoteMultiaddrs: [route],
+    },
+  });
+  await service.requestLocalPairing('worker', { multiaddrs: [route] });
+  expect(JSON.parse(mockValues.get('device_network_addresses_worker')!)).toEqual([route]);
+  await service.stop();
+  mockValues.set('device_network_trusted_devices_v2', JSON.stringify({ epoch: 'test', generation: 1, records: [worker, desktop] }));
+  mockConnectPaired.mockResolvedValue({ peerId: 'worker', multiaddrs: [route] });
+  await service.start();
+  await new Promise(resolve => setTimeout(resolve, 0));
+  expect(mockConnectPaired).toHaveBeenNthCalledWith(1, 'desktop', expect.objectContaining({ multiaddrs: [direct] }));
+  expect(mockConnectPaired).toHaveBeenNthCalledWith(2, 'worker', expect.objectContaining({ multiaddrs: [route] }));
+  expect(mockRequestPairing).toHaveBeenCalledTimes(1);
+});
 beforeEach(() => {
   jest.clearAllMocks();
   mockValues.clear();
@@ -100,6 +131,23 @@ async function configureCloud() {
 }
 
 describe('outbound local and Cloud authorization parity', () => {
+  it('binds model sharing to a specific local pairing, persists consent and revokes active streams', async () => {
+    const sharing = createMobileModelSharing(peerId => mockTrusted.get(peerId));
+    const revoke = jest.spyOn(sharing.handler, 'revoke');
+    mockTrusted.set('desktop', trusted('desktop', 'local-pairing'));
+    mockTrusted.set('cloud', trusted('cloud', 'cloud-account'));
+    expect(await sharing.isSharedWith('desktop')).toBe(false);
+    await expect(sharing.setSharedWith('cloud', true)).rejects.toThrow('model_sharing_requires_local_trust');
+    await sharing.setSharedWith('desktop', true);
+    const restarted = createMobileModelSharing(peerId => mockTrusted.get(peerId));
+    expect(await restarted.isSharedWith('desktop')).toBe(true);
+    mockTrusted.set('desktop', { ...trusted('desktop', 'local-pairing'), createdAt: 2 });
+    expect(await restarted.isSharedWith('desktop')).toBe(false);
+    await sharing.setSharedWith('desktop', true);
+    await sharing.setSharedWith('desktop', false);
+    expect(revoke).toHaveBeenCalledWith('desktop');
+    expect(await restarted.isSharedWith('desktop')).toBe(false);
+  });
   it('persists the successful paired route and retained LAN path without requesting another pairing or Cloud grant', async () => {
     await configureCloud();
     mockTrusted.set('desktop', trusted('desktop', 'local-pairing'));

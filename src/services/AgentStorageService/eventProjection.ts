@@ -254,6 +254,17 @@ export class MobileEventProjection {
       title: 'Mobile conversation',
     };
     const { sourceChannel, ...patchWithoutSourceChannel } = event.patch;
+    if (event.patch.executionPeerId !== undefined) {
+      // Match Desktop's per-field LWW order even when peers deliver older pages last.
+      const winner = await database.getFirstAsync<{ executionPeerId: string }>(
+        `SELECT json_extract(eventJson, '$.patch.executionPeerId') AS executionPeerId
+         FROM conversation_events WHERE conversationId = ? AND kind = 'metadataPatch'
+           AND json_type(eventJson, '$.patch.executionPeerId') = 'text'
+         ORDER BY lamportClock DESC, originNodeId DESC, eventId DESC LIMIT 1`,
+        [event.conversationId],
+      );
+      if (winner) patchWithoutSourceChannel.executionPeerId = winner.executionPeerId;
+    }
     const existingWithoutDeletedSource = { ...existing };
     if (sourceChannel === null) delete existingWithoutDeletedSource.sourceChannel;
     const next: ConversationMeta = {
@@ -380,6 +391,7 @@ export class MobileEventProjection {
         ...(existing?.sourceChannel ? { sourceChannel: existing.sourceChannel } : {}),
         ...(existing?.avatar === undefined ? {} : { avatar: existing.avatar }),
         ...(existing?.shortName === undefined ? {} : { shortName: existing.shortName }),
+        ...(existing?.executionPeerId ? { executionPeerId: existing.executionPeerId } : {}),
       };
       await database.runAsync(
         `INSERT INTO conversations (conversationId, lastMessageTimestamp, metadataJson) VALUES (?, ?, ?)
@@ -408,6 +420,7 @@ export class MobileEventProjection {
       ...(existing?.sourceChannel ? { sourceChannel: existing.sourceChannel } : {}),
       ...(existing?.avatar === undefined ? {} : { avatar: existing.avatar }),
       ...(existing?.shortName === undefined ? {} : { shortName: existing.shortName }),
+      ...(existing?.executionPeerId ? { executionPeerId: existing.executionPeerId } : {}),
     };
     await database.runAsync(
       `INSERT INTO conversations (conversationId, lastMessageTimestamp, metadataJson) VALUES (?, ?, ?)
@@ -446,6 +459,7 @@ export class MobileEventProjection {
       ...(existing?.sourceChannel ? { sourceChannel: existing.sourceChannel } : {}),
       ...(existing?.avatar === undefined ? {} : { avatar: existing.avatar }),
       ...(existing?.shortName === undefined ? {} : { shortName: existing.shortName }),
+      ...(existing?.executionPeerId ? { executionPeerId: existing.executionPeerId } : {}),
     };
     await database.runAsync(
       `INSERT INTO conversations (conversationId, lastMessageTimestamp, metadataJson) VALUES (?, ?, ?)

@@ -47,8 +47,9 @@ import { createMobileCloudConnectionCoordinator } from './cloudCoordinator';
 import { cloudTrustPeerIdsToRemove, locallyPairedRecord } from './cloudTrust';
 import { MobileConversationSync } from './conversationSync';
 import { MobileLanDiscovery } from './lanDiscovery';
+import { createMobileModelSharing } from './modelSharing';
 import { createMobilePairingInvite, parseMobilePairingInvite } from './pairingInvites';
-import { canAdvertiseMobilePairingInvite, selectMobilePairingMultiaddrs } from './pairingNetworkPolicy';
+import { canAdvertiseMobilePairingInvite, isMobilePairingRoute, selectMobilePairingMultiaddrs } from './pairingNetworkPolicy';
 import { parseStoredIdentity, parseTrustedDeviceStoreEnvelope, type StoredIdentity, type StoredTrustedDeviceStoreEnvelope } from './storage';
 
 const IDENTITY_KEY = 'device_network_identity_v1';
@@ -60,10 +61,16 @@ export type DeviceNetworkCloudStatus = DeviceCloudConnectionSnapshot;
 
 /** Retain only transport addresses for the stored paired identity, including legacy unsuffixed records. */
 function storedPairingAddresses(peerId: string, serialized: string | null): string[] {
-  const addresses = serialized === null ? [] : JSON.parse(serialized) as string[];
+  let addresses: unknown;
+  try {
+    addresses = serialized === null ? [] : JSON.parse(serialized);
+  } catch {
+    return [];
+  }
+  if (!Array.isArray(addresses)) return [];
   return [
     ...new Set(
-      addresses.filter(address => /\/wss?(?:\/|$)/u.test(address)).flatMap(address => {
+      addresses.filter((address): address is string => typeof address === 'string' && isMobilePairingRoute(address)).flatMap(address => {
         const target = /\/p2p\/([^/]+)$/u.exec(address)?.[1];
         if (target) return target === peerId ? [address] : [];
         return [address + '/p2p/' + peerId];
@@ -205,11 +212,13 @@ export class DeviceNetworkService {
   }
 
   private core?: Libp2pDeviceNetworkService;
+  private reconnectController?: AbortController;
   private identity?: RawSeedDeviceIdentity;
   private identityPromise?: Promise<void>;
   private started = false;
   private startPromise?: Promise<void>;
   private readonly trustStore = new SecureStoreDeviceTrustStore();
+  private readonly modelSharing = createMobileModelSharing(peerId => this.core?.getTrustedDevice(peerId));
   private readonly authorizer: MutableDeviceAuthorizer;
   private cloudConfig?: DeviceNetworkCloudConfig;
   private cloudClient?: CloudDeviceFetchClient;
@@ -275,10 +284,12 @@ export class DeviceNetworkService {
     const capabilities = this.buildCapabilities();
     const identity = this.requireIdentity();
     const trusted = await this.trustStore.loadTrustedDevices();
-    const bootstrapMultiaddrs = (await Promise.all(trusted.map(async device => {
-      const stored = await SecureStore.getItemAsync(pairingAddressKey(device.peerId));
-      return storedPairingAddresses(device.peerId, stored);
-    }))).flat();
+    const bootstrapMultiaddrs = (await Promise.all(
+      trusted.filter(device => device.trustMode === 'local-pairing' && device.revokedAt === undefined).map(async device => {
+        const stored = await SecureStore.getItemAsync(pairingAddressKey(device.peerId));
+        return storedPairingAddresses(device.peerId, stored ?? JSON.stringify(device.multiaddrs ?? []));
+      }),
+    )).flat();
     this.core = new Libp2pDeviceNetworkService({
       identity,
       capabilities,
@@ -289,6 +300,7 @@ export class DeviceNetworkService {
       // Native NSD/Bonjour resolves LAN WebSocket services; Node mDNS stays disabled.
       enableMdns: false,
       syncStorage: mobileAgentStorage,
+      modelHandler: this.modelSharing.handler,
     });
     this.standardCloudAdapter = this.createStandardCloudAdapter();
     try {
@@ -301,6 +313,7 @@ export class DeviceNetworkService {
       throw error;
     }
     this.started = true;
+    this.reconnectPairedDevices();
     this.lanDiscovery.start();
     // setConfiguration creates a fresh AbortController after a prior stop().
     await this.cloudCoordinator.setConfiguration(this.cloudConfig);
@@ -313,6 +326,7 @@ export class DeviceNetworkService {
     this.conversationSync.setActive(false);
     await this.startPromise?.catch(() => undefined);
     if (!this.started && !this.core) return;
+    this.reconnectController?.abort();
     this.lanDiscovery.stop();
     await this.cloudCoordinator.stop();
     await this.core?.stop();
@@ -374,6 +388,7 @@ export class DeviceNetworkService {
   }
 
   public scheduleCloudRecovery(_reason: 'app-foreground' | 'manual' = 'manual'): void {
+    if (_reason === 'app-foreground') this.reconnectPairedDevices();
     if (!this.cloudClient) return;
     void this.cloudCoordinator.runNow().catch((error: unknown) => {
       console.warn('[DeviceNetworkService] scheduled cloud maintenance failed', error);
@@ -507,9 +522,59 @@ export class DeviceNetworkService {
 
   public async requestLocalPairing(peerId: string, options?: LocalPairingRequestOptions): Promise<PairingSession> {
     await this.start();
-    return this.requireCore().requestLocalPairing(peerId, {
+    const core = this.requireCore();
+    const session = await core.requestLocalPairing(peerId, {
       ...options,
       ...(options?.multiaddrs === undefined ? {} : { multiaddrs: selectMobilePairingMultiaddrs(options.multiaddrs) }),
+    });
+    if (session.status === 'accepted') await this.rememberPairing(core, session);
+    return session;
+  }
+
+  private async rememberPairing(core: Libp2pDeviceNetworkService, session: PairingSession): Promise<void> {
+    const record = core.getTrustedDevice(session.remotePeerId);
+    if (
+      core !== this.core || record?.trustMode !== 'local-pairing' || record.revokedAt !== undefined ||
+      record.publicKeyMultibase !== session.remotePublicKeyMultibase
+    ) return;
+    const routes = storedPairingAddresses(session.remotePeerId, JSON.stringify(session.remoteMultiaddrs));
+    if (routes.length) await SecureStore.setItemAsync(pairingAddressKey(session.remotePeerId), JSON.stringify(routes));
+  }
+
+  private reconnectPairedDevices(): void {
+    const core = this.core;
+    if (!core || !this.started) return;
+    this.reconnectController?.abort();
+    const controller = new AbortController();
+    this.reconnectController = controller;
+    const { signal } = controller;
+    const reconnect = async () => {
+      const records = (await this.trustStore.loadTrustedDevices()).filter(record => record.trustMode === 'local-pairing' && record.revokedAt === undefined);
+      if (!records.length || signal.aborted) return;
+      const online = new Set((await core.listDevices()).filter(device => device.reachability.state === 'online').map(device => device.peerId));
+      const targets = await Promise.all(
+        records.filter(record => !online.has(record.peerId)).map(async ({ peerId, multiaddrs }) => ({
+          peerId,
+          multiaddrs: storedPairingAddresses(peerId, (await SecureStore.getItemAsync(pairingAddressKey(peerId))) ?? JSON.stringify(multiaddrs ?? [])),
+        })),
+      );
+      // A bare circuit needs its intermediary connected first.
+      for (const circuit of [false, true]) {
+        await Promise.all(targets.map(async ({ peerId, multiaddrs }) => {
+          if (signal.aborted || online.has(peerId)) return;
+          const routes = multiaddrs.filter(address => address.includes('/p2p-circuit/') === circuit);
+          if (!routes.length) return;
+          try {
+            await core.connectLocalPairedDevice(peerId, { multiaddrs: routes, retainedMultiaddrs: multiaddrs, signal });
+            online.add(peerId);
+          } catch {
+            // An offline peer is normal; leave the saved route available for foreground recovery.
+          }
+        }));
+      }
+    };
+    void reconnect().catch((error: unknown) => {
+      if (!signal.aborted) console.warn('[DeviceNetworkService] local reconnect failed', error);
     });
   }
 
@@ -557,17 +622,24 @@ export class DeviceNetworkService {
   public async acceptPairing(sessionId: string): Promise<void> {
     const core = this.requireCore();
     const session = (await core.listPairingSessions()).find(candidate => candidate.sessionId === sessionId);
-    if (session) {
-      await SecureStore.setItemAsync(pairingAddressKey(session.remotePeerId), JSON.stringify(session.remoteMultiaddrs));
-    }
     await core.acceptPairing(sessionId);
+    if (session) await this.rememberPairing(core, session);
   }
 
   public async rejectPairing(sessionId: string): Promise<void> {
     return this.requireCore().rejectPairing(sessionId);
   }
 
+  public isModelSharingEnabled(peerId: string): Promise<boolean> {
+    return this.modelSharing.isSharedWith(peerId);
+  }
+
+  public setModelSharing(peerId: string, enabled: boolean): Promise<void> {
+    return this.modelSharing.setSharedWith(peerId, enabled);
+  }
+
   public async removeTrustedDevice(peerId: string): Promise<void> {
+    await this.setModelSharing(peerId, false);
     await this.requireCore().removeTrustedDevice(peerId);
     await SecureStore.deleteItemAsync(pairingAddressKey(peerId));
   }

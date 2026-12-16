@@ -1802,6 +1802,7 @@ describe('MobileAgentStorage', () => {
       turnId: 'concurrent-replacement',
       requestPeerId: 'phone',
       requestId: 'concurrent-request',
+      pendingSend: { message: source.content, order: 1, modelConfig: { ownerPeerId: 'desktop', providerId: 'shared-account', modelId: 'selected' } },
       payloadDigest: 'b'.repeat(64),
       retrySourceTurnId: source.turnId,
       state: 'accepted' as const,
@@ -1840,7 +1841,7 @@ describe('MobileAgentStorage', () => {
     });
     expect(replay).toMatchObject({
       created: false,
-      run: { runId: candidate.runId },
+      run: { runId: candidate.runId, pendingSend: candidate.pendingSend },
       tombstone: { eventId: `tombstone:retry:${candidate.runId}` },
       userEvent: { eventId: candidate.turnId },
     });
@@ -2176,6 +2177,40 @@ it('reads final turn conclusions outside the selected Mobile timeline page', asy
   const pending = await current.getConversationTimelinePage('conversation-1', { limit: 2, maxBytes: 65536, aroundEntryIndex: 0 });
   if (pending.reset) throw new Error('unexpected reset');
   expect(pending.items.every(entry => entry.kind === 'message' && entry.turnConclusionPreview === '')).toBe(true);
+});
+
+it('converges on the execution host despite out-of-order metadata, sync relays and message reprojection', async () => {
+  const local = new MobileAgentStorage(() => Promise.resolve(createTestDatabase()));
+  const remote = new MobileAgentStorage(() => Promise.resolve(createTestDatabase()));
+  const first = await local.appendLocalEvent({
+    kind: 'metadataPatch',
+    eventId: 'host-1',
+    conversationId: 'conversation-1',
+    originNodeId: 'phone',
+    timestamp: 1,
+    patch: { executionPeerId: 'old-host' },
+  });
+  const second = await local.appendLocalEvent({
+    kind: 'metadataPatch',
+    eventId: 'host-2',
+    conversationId: 'conversation-1',
+    originNodeId: 'phone',
+    timestamp: 2,
+    patch: { executionPeerId: 'desktop' },
+  });
+  await remote.insertEventsIfAbsent([second]);
+  await remote.insertEventsIfAbsent([first]);
+  await remote.appendLocalEvent({
+    kind: 'metadataPatch',
+    eventId: 'title',
+    conversationId: 'conversation-1',
+    originNodeId: 'relay',
+    timestamp: 3,
+    patch: { title: 'Updated' },
+  });
+  await remote.insertMessagesIfAbsent([message('tail', 5)]);
+  await remote.insertMessagesIfAbsent([message('earlier', 4)]);
+  expect(await remote.getConversationMeta('conversation-1')).toMatchObject({ title: 'Updated', executionPeerId: 'desktop' });
 });
 
 it('preserves independent short names through message projection and event sync', async () => {

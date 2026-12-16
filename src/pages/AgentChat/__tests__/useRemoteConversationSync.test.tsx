@@ -16,12 +16,13 @@ const { create, act } = jest.requireActual<{
   create: (element: React.ReactElement) => TestRenderer;
   act: (callback: () => Promise<void>) => Promise<void>;
 }>(require.resolve('react-test-renderer', { paths: [require.resolve('jest-expo/package.json')] }));
-type Client = Pick<AgentDeviceRpcClient, 'getConversationTimelinePage'>;
+type Client = Pick<AgentDeviceRpcClient, 'getConversationTimelinePage' | 'getDefinitions'>;
 const sync = jest.spyOn(deviceNetworkService, 'syncWithDevice');
 let view: TestRenderer | undefined;
 
-function Harness({ client, conversationId = 'main', peerId = 'mac-peer' }: { client?: Client; conversationId?: string; peerId?: string }) {
-  useRemoteConversationSync(client, conversationId, peerId);
+let session: ReturnType<typeof useRemoteConversationSync>;
+function Harness({ client, conversationId = 'main', peerId = 'mac-peer', definitionId }: { client?: Client; conversationId?: string; peerId?: string; definitionId?: string }) {
+  session = useRemoteConversationSync(client, conversationId, peerId, definitionId);
   return null;
 }
 
@@ -49,6 +50,22 @@ afterEach(async () => {
   });
   view = undefined;
   jest.useRealTimers();
+});
+
+it('restores the remote name and signals capability recovery without reopening the chat', async () => {
+  const getDefinitions = jest.fn().mockRejectedValueOnce(new Error('offline')).mockResolvedValue({ definitions: [{ id: 'custom', name: 'Planning loop' }] });
+  const client = {
+    getConversationTimelinePage: jest.fn().mockRejectedValueOnce(new Error('offline')).mockResolvedValue(head('ready')),
+    getDefinitions,
+  };
+  await flush(() => {
+    view = create(<Harness client={client} definitionId='custom' />);
+  });
+  expect(session.name).toBeUndefined();
+  await flush(() => jest.advanceTimersByTimeAsync(3_000));
+  expect(session).toEqual({ recovery: 1, name: 'Planning loop' });
+  await flush(() => jest.advanceTimersByTimeAsync(3_000));
+  expect(getDefinitions).toHaveBeenCalledTimes(2);
 });
 
 it('syncs a revision once and observes a final summary arriving after the goal has completed', async () => {
