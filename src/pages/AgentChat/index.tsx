@@ -44,6 +44,7 @@ import { mobileAgentStorage } from '../../services/AgentStorageService';
 import { mobileConversationBindings } from '../../services/ConversationEntryService';
 import { selectConversationEntry } from '../../services/ConversationEntryService/entrySelection';
 import { deviceNetworkService } from '../../services/DeviceNetworkService';
+import { loadAISettings } from '../../services/ExternalAPIService/config';
 import { createSecureDurableId } from '../../services/SecureIdService';
 import { useConfigStore } from '../../store/config';
 import { navigationReference } from '../../utils/RootNavigation';
@@ -56,6 +57,8 @@ import {
   releaseMobilePickedAttachment,
 } from './attachmentAdapter';
 import { MobileConversationDirectoryController, mobileConversationDirectoryErrorMessageKey } from './conversationDirectory';
+import { ConversationModelPicker } from './ConversationModelPicker';
+import { defaultConversationModel } from './conversationModels';
 import { ConversationSettings } from './ConversationSettings';
 import { resolveMobileAgentErrorPresentation } from './errorPresentation';
 import { getMobileExecutionRuntime } from './executionRuntime';
@@ -142,6 +145,7 @@ function AgentChatSession({
       createRemoteClient: remoteClient,
       getActiveLocalLoopService: getActiveMobileAgentLoopService,
       getLocalLoopService: getLoopService,
+      getDefaultModel: id => defaultConversationModel(mobileAgentStorage, id, localPeerId, loadAISettings),
       localPeerId,
       storage: mobileAgentStorage,
       syncConversation: syncExecutionConversation,
@@ -249,6 +253,7 @@ function AgentChatSessionView({
   const insets = useSafeAreaInsets();
   const [goalOpen, setGoalOpen] = useState(false);
   const [agentPickerOpen, setAgentPickerOpen] = useState(false);
+  const [modelPickerOpen, setModelPickerOpen] = useState(false);
   const [actionsOpen, setActionsOpen] = useState(false);
   const [bindingOpen, setBindingOpen] = useState(false);
   const [settingsMode, setSettingsMode] = useState<'prompt' | 'parameters'>();
@@ -591,8 +596,21 @@ function AgentChatSessionView({
           }}
         />
       )}
+      {modelPickerOpen && (
+        <ConversationModelPicker
+          key={activeExecutionTargetId}
+          client={settingsClient}
+          conversationId={conversationId}
+          localPeerId={localPeerId}
+          onClose={() => {
+            setModelPickerOpen(false);
+          }}
+        />
+      )}
       {settingsMode && (
         <ConversationSettings
+          key={activeExecutionTargetId}
+          localPeerId={localPeerId}
           conversationId={conversationId}
           client={settingsClient}
           getLoopService={getLoopService}
@@ -681,6 +699,14 @@ function AgentChatSessionView({
                 }}
               />
             )}
+            <Menu.Item
+              leadingIcon='brain'
+              title={t('AgentChat.ChooseModel')}
+              onPress={() => {
+                setActionsOpen(false);
+                setModelPickerOpen(true);
+              }}
+            />
             <Menu.Item
               leadingIcon='tune-variant'
               title={t('AgentChat.ModelParameters')}

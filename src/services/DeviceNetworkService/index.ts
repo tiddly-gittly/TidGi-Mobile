@@ -47,6 +47,7 @@ import { createMobileCloudConnectionCoordinator } from './cloudCoordinator';
 import { cloudTrustPeerIdsToRemove, locallyPairedRecord } from './cloudTrust';
 import { MobileConversationSync } from './conversationSync';
 import { MobileLanDiscovery } from './lanDiscovery';
+import { createMobileModelSharing } from './modelSharing';
 import { createMobilePairingInvite, parseMobilePairingInvite } from './pairingInvites';
 import { canAdvertiseMobilePairingInvite, isMobilePairingRoute, selectMobilePairingMultiaddrs } from './pairingNetworkPolicy';
 import { parseStoredIdentity, parseTrustedDeviceStoreEnvelope, type StoredIdentity, type StoredTrustedDeviceStoreEnvelope } from './storage';
@@ -217,6 +218,7 @@ export class DeviceNetworkService {
   private started = false;
   private startPromise?: Promise<void>;
   private readonly trustStore = new SecureStoreDeviceTrustStore();
+  private readonly modelSharing = createMobileModelSharing(peerId => this.core?.getTrustedDevice(peerId));
   private readonly authorizer: MutableDeviceAuthorizer;
   private cloudConfig?: DeviceNetworkCloudConfig;
   private cloudClient?: CloudDeviceFetchClient;
@@ -298,6 +300,7 @@ export class DeviceNetworkService {
       // Native NSD/Bonjour resolves LAN WebSocket services; Node mDNS stays disabled.
       enableMdns: false,
       syncStorage: mobileAgentStorage,
+      modelHandler: this.modelSharing.handler,
     });
     this.standardCloudAdapter = this.createStandardCloudAdapter();
     try {
@@ -627,7 +630,16 @@ export class DeviceNetworkService {
     return this.requireCore().rejectPairing(sessionId);
   }
 
+  public isModelSharingEnabled(peerId: string): Promise<boolean> {
+    return this.modelSharing.isSharedWith(peerId);
+  }
+
+  public setModelSharing(peerId: string, enabled: boolean): Promise<void> {
+    return this.modelSharing.setSharedWith(peerId, enabled);
+  }
+
   public async removeTrustedDevice(peerId: string): Promise<void> {
+    await this.setModelSharing(peerId, false);
     await this.requireCore().removeTrustedDevice(peerId);
     await SecureStore.deleteItemAsync(pairingAddressKey(peerId));
   }

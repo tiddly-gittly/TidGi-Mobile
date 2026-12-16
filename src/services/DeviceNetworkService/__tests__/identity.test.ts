@@ -1,4 +1,6 @@
 jest.mock('../lanDiscovery', () => ({ MobileLanDiscovery: jest.fn().mockImplementation(() => ({ start: jest.fn(), stop: jest.fn() })) }));
+jest.mock('../../AgentLoopService/localModelAccounts', () => ({}));
+jest.mock('../../ExternalAPIService/config', () => ({}));
 const mockSecureValues = new Map<string, string>();
 const mockGetItem = jest.fn((key: string) => Promise.resolve(mockSecureValues.get(key) ?? null));
 const mockSetItem = jest.fn((key: string, value: string) => {

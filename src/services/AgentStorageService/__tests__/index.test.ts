@@ -1802,6 +1802,7 @@ describe('MobileAgentStorage', () => {
       turnId: 'concurrent-replacement',
       requestPeerId: 'phone',
       requestId: 'concurrent-request',
+      pendingSend: { message: source.content, order: 1, modelConfig: { ownerPeerId: 'desktop', providerId: 'shared-account', modelId: 'selected' } },
       payloadDigest: 'b'.repeat(64),
       retrySourceTurnId: source.turnId,
       state: 'accepted' as const,
@@ -1840,7 +1841,7 @@ describe('MobileAgentStorage', () => {
     });
     expect(replay).toMatchObject({
       created: false,
-      run: { runId: candidate.runId },
+      run: { runId: candidate.runId, pendingSend: candidate.pendingSend },
       tombstone: { eventId: `tombstone:retry:${candidate.runId}` },
       userEvent: { eventId: candidate.turnId },
     });
