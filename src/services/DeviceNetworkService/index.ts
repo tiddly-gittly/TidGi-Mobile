@@ -46,6 +46,7 @@ import { type DeviceNetworkCloudConfig, normalizeCloudConfig } from './cloudConf
 import { createMobileCloudConnectionCoordinator } from './cloudCoordinator';
 import { cloudTrustPeerIdsToRemove, locallyPairedRecord } from './cloudTrust';
 import { MobileConversationSync } from './conversationSync';
+import { mobileProfile, profileMethod } from './deviceProfile';
 import { MobileLanDiscovery } from './lanDiscovery';
 import { createMobileModelSharing } from './modelSharing';
 import { createMobilePairingInvite, parseMobilePairingInvite } from './pairingInvites';
@@ -294,7 +295,8 @@ export class DeviceNetworkService {
       identity,
       capabilities,
       trustStore: this.trustStore,
-      rpcMethods: WORKSPACE_IMPORT_RPC_REGISTRATIONS,
+      rpcMethods: [...WORKSPACE_IMPORT_RPC_REGISTRATIONS, profileMethod],
+      rpcHandler: mobileProfile,
       authorizer: this.authorizer,
       bootstrapMultiaddrs,
       // Native NSD/Bonjour resolves LAN WebSocket services; Node mDNS stays disabled.
@@ -875,7 +877,7 @@ export class DeviceNetworkService {
 
   private async loadOrCreateIdentity(): Promise<void> {
     const storedJson = await SecureStore.getItemAsync(IDENTITY_KEY);
-    if (storedJson) {
+    if (storedJson !== null) {
       const stored = parseStoredIdentity(storedJson);
       if (stored) {
         const identity: RawSeedDeviceIdentity = {
@@ -892,7 +894,7 @@ export class DeviceNetworkService {
           return;
         }
       }
-      console.warn('[DeviceNetworkService] invalid stored identity; generating a replacement');
+      throw new Error('invalid_device_identity');
     }
     const identity = await this.createIdentity();
     await this.saveIdentity(identity);
