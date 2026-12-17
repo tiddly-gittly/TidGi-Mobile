@@ -1,7 +1,7 @@
 import type { Device, DeviceSyncOptions, SyncResult } from 'memeloop/device-network';
 
 export interface ConversationSyncService {
-  listDevices(): Promise<Device[]>;
+  listDevices(): Promise<Pick<Device, 'peerId' | 'trusted' | 'reachability'>[]>;
   syncWithDevice(peerId: string, options?: DeviceSyncOptions): Promise<SyncResult>;
 }
 
@@ -35,10 +35,13 @@ export class MobileConversationSync {
   private async refresh(controller: AbortController): Promise<void> {
     let incomplete = false;
     try {
-      const devices = await this.service.listDevices();
-      for (const device of devices) {
+      const devices = (await this.service.listDevices()).filter(device => device.trusted);
+      // Reuse live connections before dialing discovered routes. The network
+      // service handles reconnecting saved peers independently of chat sync.
+      const online = devices.filter(device => device.reachability.state === 'online');
+      const nearby = devices.filter(device => device.reachability.state === 'nearby');
+      for (const device of [...online, ...nearby]) {
         if (controller.signal.aborted) return;
-        if (!device.trusted) continue;
         try {
           // Omit conversationIds: this includes existing and future chats,
           // independently of the conversation currently open on the phone.
