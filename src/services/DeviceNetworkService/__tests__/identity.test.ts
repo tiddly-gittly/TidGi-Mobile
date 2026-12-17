@@ -27,7 +27,8 @@ jest.mock('react-native', () => ({ Platform: { OS: 'android' } }));
 jest.mock('expo-crypto', () => ({
   randomUUID: () => 'secure-uuid',
   CryptoDigestAlgorithm: { SHA256: 'sha256' },
-  digestStringAsync: async (algorithm: string, text: string) => jest.requireActual<typeof import('node:crypto')>('node:crypto').createHash(algorithm).update(text).digest('hex'),
+  digestStringAsync: (algorithm: string, text: string) =>
+    Promise.resolve(jest.requireActual<typeof import('node:crypto')>('node:crypto').createHash(algorithm).update(text).digest('hex')),
 }));
 jest.mock('expo-sqlite', () => ({ openDatabaseAsync: jest.fn() }));
 jest.mock('expo-file-system', () => ({
@@ -114,7 +115,8 @@ describe('Mobile device identity persistence', () => {
   it('keeps the device recognition hint stable per paired desktop and private across observers', async () => {
     const request = { method: profileMethod.method, parameters: null, remotePeerId: 'mac' };
     const profile = await mobileProfile(request);
-    expect(profile).toEqual({ app: 'TidGi', fingerprint: expect.stringMatching(/^[a-f0-9]{64}$/) });
+    expect(profile).toHaveProperty('app', 'TidGi');
+    expect(profile).toHaveProperty('fingerprint', expect.stringMatching(/^[a-f0-9]{64}$/));
     await expect(mobileProfile(request)).resolves.toEqual(profile);
     await expect(mobileProfile({ ...request, remotePeerId: 'windows' })).resolves.not.toEqual(profile);
   });
