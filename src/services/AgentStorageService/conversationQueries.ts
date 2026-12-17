@@ -49,6 +49,10 @@ export class MobileConversationQueries {
       }
       const filters: string[] = [];
       const filterParameters: SqlValue[] = [];
+      if (options.query?.conversationIds !== undefined) {
+        filters.push('conversationId IN (SELECT value FROM json_each(?))');
+        filterParameters.push(strictJson(options.query.conversationIds));
+      }
       if (options.query?.definitionId !== undefined) {
         filters.push("json_extract(metadataJson, '$.definitionId') = ?");
         filterParameters.push(options.query.definitionId);

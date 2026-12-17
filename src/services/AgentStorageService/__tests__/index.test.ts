@@ -183,6 +183,11 @@ describe('MobileAgentStorage', () => {
     expect(directory.reset).toBe(false);
     if (directory.reset) throw new Error('unexpected reset');
     expect(directory.items.map(item => item.conversationId).sort()).toEqual(['main', 'project-a', 'project-b']);
+    await expect(current.listConversationsPage({
+      query: { conversationIds: ['project-b'], isUserInitiated: true },
+      limit: 20,
+      maxBytes: 256 * 1024,
+    })).resolves.toMatchObject({ total: 1, items: [{ conversationId: 'project-b' }] });
     await current.insertMessagesIfAbsent(existing);
     expect(changed).toHaveBeenCalledTimes(1);
     await current.insertMessagesIfAbsent([{ ...message('future-import', 1), conversationId: 'future', originNodeId: 'isolated-desktop' }]);
