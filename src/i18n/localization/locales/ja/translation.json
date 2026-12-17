@@ -831,6 +831,7 @@
     "Trusted": "Trusted",
     "Starting": "デバイスネットワークを初期化中…",
     "StartFailed": "初期化に失敗しました。再試行してください。",
+    "ErrorIdentity": "アプリを再起動して、この端末の識別情報を再確認してください。ペアリング情報は保持されています。",
     "Ready": "接続できます",
     "RetryStart": "初期化を再試行",
     "InboundAvailable": "他のデバイスが接続できるアドレスがあります。",

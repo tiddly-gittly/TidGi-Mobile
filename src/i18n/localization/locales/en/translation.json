@@ -939,6 +939,7 @@
     "Trusted": "Trusted",
     "Starting": "Starting device network…",
     "StartFailed": "Device network could not start. Try again.",
+    "ErrorIdentity": "Restart the app to verify this device’s identity again. Your existing pairings are saved.",
     "Ready": "Ready to connect",
     "RetryStart": "Retry initialization",
     "InboundAvailable": "Other devices can connect to this device’s advertised address.",

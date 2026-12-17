@@ -199,7 +199,8 @@ describe('mobile device network settings', () => {
     await render();
     expect(byId('device-network-scan-invite').props.disabled).toBe(true);
     mockNetwork.initializing = false;
-    mockNetwork.error = new Error('startup');
+    mockNetwork.error = new Error('invalid_device_identity');
+    mockRefresh.mockRejectedValueOnce(mockNetwork.error);
     await flush(() => {
       view.update(<DeviceNetworkSettings />);
     });
@@ -208,6 +209,7 @@ describe('mobile device network settings', () => {
       byId('device-network-refresh').props.onPress();
     });
     expect(mockRefresh).toHaveBeenCalledTimes(1);
+    expect(view.root.findAllByProps({ accessibilityRole: 'alert' }).map(text => text.props.children)).toEqual(['DeviceNetwork.ErrorIdentity']);
   });
 
   it('scans and pastes signed invites without automatically authorizing the peer', async () => {

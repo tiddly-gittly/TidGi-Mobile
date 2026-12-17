@@ -241,7 +241,9 @@ export function DeviceNetworkSettings() {
       )}
       {network.error && (
         <>
-          <Text accessibilityRole='alert' style={{ color: theme.colors.error }}>{t('DeviceNetwork.StartFailed')}</Text>
+          <Text accessibilityRole='alert' style={{ color: theme.colors.error }}>
+            {t(network.error.message === 'invalid_device_identity' ? 'DeviceNetwork.ErrorIdentity' : 'DeviceNetwork.StartFailed')}
+          </Text>
           <Button
             testID='device-network-refresh'
             disabled={busy !== undefined || network.initializing}
@@ -253,7 +255,7 @@ export function DeviceNetworkSettings() {
           </Button>
         </>
       )}
-      {errorKey && <Text accessibilityRole='alert' style={{ color: theme.colors.error }}>{t(errorKey)}</Text>}
+      {!network.error && errorKey && <Text accessibilityRole='alert' style={{ color: theme.colors.error }}>{t(errorKey)}</Text>}
       {notice && <Text accessibilityLiveRegion='polite'>{t(notice)}</Text>}
       {busy && <Text accessibilityLiveRegion='polite'>{t('DeviceNetwork.Working')}</Text>}
       {sessions.length > 0 && (

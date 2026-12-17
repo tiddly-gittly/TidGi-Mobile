@@ -917,6 +917,7 @@
     "Trusted": "已信任",
     "Starting": "正在初始化设备网络…",
     "StartFailed": "设备网络初始化失败，请重试。",
+    "ErrorIdentity": "请重新启动应用，再次验证本机身份。原有配对记录已保留。",
     "Ready": "可以连接设备",
     "RetryStart": "重新初始化",
     "InboundAvailable": "已有可供其他设备连接的地址。",
