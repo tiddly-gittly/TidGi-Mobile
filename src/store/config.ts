@@ -9,7 +9,7 @@ export interface ConfigState {
   /** Local-device chat entry. Undefined creates a new conversation on entry. */
   defaultConversationId?: string;
   workflowSettings: Record<string, WorkflowSettings>;
-  smallModel?: Pick<AgentModelConfig, 'providerId' | 'modelId'>;
+  smallModel?: Pick<AgentModelConfig, 'providerId' | 'modelId' | 'ownerPeerId'>;
   analyticsOptOut: boolean;
   androidHardwareAcceleration?: boolean;
   /** the initial value should be undefined, so an initial true value won't immediately trigger autoOpen */

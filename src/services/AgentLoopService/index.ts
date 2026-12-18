@@ -175,7 +175,7 @@ export class MobileAgentLoopService {
       providerId: llmProvider.name || 'test-provider',
     },
     private readonly modelProviderRegistry?: MobileModelRegistry,
-    workflow?: Pick<AgentFrameworkContext, 'getWorkflowSettings' | 'resolvePeerModelRoute'> & { getSmallModel?: () => AgentModelConfig | undefined },
+    workflow?: Pick<AgentFrameworkContext, 'getWorkflowSettings' | 'resolvePeerModelRoute' | 'defaultModelConfig'> & { getSmallModel?: () => AgentModelConfig | undefined },
   ) {
     if (localNodeId.trim() === '') throw new Error('mobile_agent_local_peer_id_required');
     this.localNodeId = localNodeId.trim();
@@ -230,12 +230,12 @@ export class MobileAgentLoopService {
       storage,
       localNodeId: this.localNodeId,
       llmProvider,
-      defaultModelConfig: modelRoute ? { providerId: modelRoute.providerId, modelId: modelRoute.modelId, ownerPeerId: this.localNodeId } : undefined,
+      defaultModelConfig: modelRoute ? { providerId: modelRoute.providerId, modelId: modelRoute.modelId, ownerPeerId: this.localNodeId } : workflow?.defaultModelConfig,
       resolvePeerModelRoute: workflow?.resolvePeerModelRoute,
       getWorkflowSettings: workflow?.getWorkflowSettings,
       resolveSmallModelRoute: async () => {
         const registry = context.modelProviderRegistry!;
-        const selection = workflow?.getSmallModel?.();
+        const selection = workflow?.getSmallModel?.() ?? context.defaultModelConfig;
         if (selection?.ownerPeerId && selection.ownerPeerId !== this.localNodeId) {
           const remote = await context.resolvePeerModelRoute?.(selection);
           if (!remote) throw new Error('peer_model_route_unavailable');

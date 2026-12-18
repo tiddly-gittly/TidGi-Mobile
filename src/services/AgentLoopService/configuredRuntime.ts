@@ -30,6 +30,7 @@ export async function getConfiguredMobileAgentLoopService(): Promise<MobileAgent
     configurationIdentity,
     () =>
       new MobileAgentLoopService(provider, identity.peerId, mobileAgentStorage, createSecureDurableId, selected?.route ?? null, registry, {
+        defaultModelConfig: settings.defaultModel?.ownerPeerId ? settings.defaultModel : undefined,
         resolvePeerModelRoute: async selection => {
           if (selection.ownerPeerId === identity.peerId) return undefined;
           await deviceNetworkService.start();

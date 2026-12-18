@@ -102,7 +102,11 @@ export function ConversationModelPicker({ conversationId, localPeerId, client, o
           data={filtered}
           keyboardShouldPersistTaps='handled'
           keyExtractor={item => JSON.stringify([item.selection.ownerPeerId, item.selection.providerId, item.selection.modelId])}
-          ListEmptyComponent={loading ? null : <Text style={styles.hint}>{t('AgentChat.NoMatchingModels')}</Text>}
+          ListEmptyComponent={loading || failed ? null : (
+            <Text style={styles.hint}>
+              {t(options.length ? 'AgentChat.NoMatchingModels' : 'AgentChat.ConfigureModelSharing')}
+            </Text>
+          )}
           renderItem={({ item }) => (
             <List.Item
               title={item.name}

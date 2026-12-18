@@ -68,6 +68,7 @@ import { RemoteAgentPicker } from './RemoteAgentPicker';
 import { mobileExecutionTarget, MobileRemoteExecutionAdapter } from './remoteExecutionAdapter';
 import { useConversationBranches } from './useConversationBranches';
 import {
+  executionHosts,
   LOCAL_EXECUTION_TARGET_ID,
   persistMobileExecutionTarget,
   REMOTE_EXECUTION_TARGET_PREFIX,
@@ -113,7 +114,7 @@ function safeAgentFailure(error: unknown): AgentRunFailure {
 interface AgentChatSessionProps {
   activeExecutionTargetId: string;
   persistedId?: string;
-  agentLoopDevices: readonly Device[];
+  devices: readonly Device[];
   conversationId: string;
   localPeerId: string;
   setActiveExecutionTargetId: (value: string, persisted?: boolean) => void;
@@ -123,7 +124,7 @@ interface AgentChatSessionProps {
 function AgentChatSession({
   activeExecutionTargetId,
   persistedId,
-  agentLoopDevices,
+  devices,
   conversationId,
   localPeerId,
   setActiveExecutionTargetId,
@@ -210,7 +211,7 @@ function AgentChatSession({
       <AgentChatSessionView
         key={conversationId}
         activeExecutionTargetId={activeExecutionTargetId}
-        agentLoopDevices={agentLoopDevices}
+        devices={devices}
         conversationId={conversationId}
         executionAdapter={executionAdapter}
         localPeerId={localPeerId}
@@ -235,7 +236,7 @@ interface AgentChatSessionViewProps extends AgentChatSessionProps {
 
 function AgentChatSessionView({
   activeExecutionTargetId,
-  agentLoopDevices,
+  devices,
   conversationId,
   executionAdapter,
   localPeerId,
@@ -259,6 +260,8 @@ function AgentChatSessionView({
   const [settingsMode, setSettingsMode] = useState<'prompt' | 'parameters'>();
   const [openingMain, setOpeningMain] = useState(false);
   const [mainConversationError, setMainConversationError] = useState<Error>();
+  const hosts = useMemo(() => executionHosts(devices, localPeerId, activeExecutionTargetId), [devices, localPeerId, activeExecutionTargetId]);
+  const remoteName = hosts.selected?.displayName || t('AgentChat.OtherDevice');
   const settingsClient = useMemo(() =>
     activeExecutionTargetId.startsWith(REMOTE_EXECUTION_TARGET_PREFIX)
       ? remoteClient(activeExecutionTargetId.slice(REMOTE_EXECUTION_TARGET_PREFIX.length))
@@ -297,12 +300,11 @@ function AgentChatSessionView({
       ...(settingsClient
         ? {
           remoteSettingsHint: t('AgentChat.ConfigureOnExecutionDevice', {
-            deviceName: agentLoopDevices.find(device => remoteExecutionTargetId(device.peerId) === activeExecutionTargetId)?.displayName ??
-              activeExecutionTargetId.slice(REMOTE_EXECUTION_TARGET_PREFIX.length),
+            deviceName: remoteName,
           }),
         }
         : {}),
-    }), [t, settingsClient, agentLoopDevices, activeExecutionTargetId]);
+    }), [t, settingsClient, remoteName]);
   const handleErrorAction = useCallback((presentation: MemeLoopChatErrorPresentation) => {
     if (!navigationReference.isReady() || presentation.actionId !== 'agent-run-setting' || !presentation.settingTarget) return Promise.resolve();
     setGoalOpen(false);
@@ -435,26 +437,25 @@ function AgentChatSessionView({
     {
       value: mobileExecutionTarget(LOCAL_EXECUTION_TARGET_ID),
       label: t('AgentChat.ThisPhone'),
-      description: t('AgentChat.RunLocallyOnPeer', { peerId: localPeerId }),
+      description: t('AgentChat.RunLocallyOnPeer'),
     },
-    ...agentLoopDevices.map(device => ({
+    ...hosts.available.map(device => ({
       value: mobileExecutionTarget(remoteExecutionTargetId(device.peerId)),
       label: device.displayName,
       description: t('AgentChat.RemoteTargetDescription', {
         platform: device.platform,
         reachability: t(`DeviceNetwork.Reachability.${device.reachability.state}`),
       }),
-      disabled: !device.trusted,
     })),
-    ...(activeExecutionTargetId.startsWith(REMOTE_EXECUTION_TARGET_PREFIX) && !agentLoopDevices.some(device => remoteExecutionTargetId(device.peerId) === activeExecutionTargetId)
+    ...(hosts.showSavedHost
       ? [{
         value: mobileExecutionTarget(activeExecutionTargetId),
-        label: activeExecutionTargetId.slice(REMOTE_EXECUTION_TARGET_PREFIX.length),
-        description: t('DeviceNetwork.Reachability.offline'),
+        label: remoteName,
+        description: hosts.selected?.trusted ? t('DeviceNetwork.Reachability.offline') : t('AgentChat.PairExecutionDevice'),
         disabled: true,
       }]
       : []),
-  ], [activeExecutionTargetId, agentLoopDevices, localPeerId, t]);
+  ], [activeExecutionTargetId, hosts, remoteName, t]);
   const { participants, composerDraft, participantError } = useMobileParticipants({
     conversationId,
     name: remoteSession.name ?? snapshot.agent?.name,
@@ -760,7 +761,7 @@ export const AgentChat: FC<StackScreenProps<RootStackParameterList, 'AgentChat'>
   const [conversationId, setConversationId] = useState('');
   const [historyOpen, setHistoryOpen] = useState(false);
   const [localPeerId, setLocalPeerId] = useState<string>();
-  const [agentLoopDevices, setAgentLoopDevices] = useState<Device[]>([]);
+  const [devices, setDevices] = useState<Device[]>([]);
   const [selection, setSelection] = useState<{ conversationId: string; targetId: string; persistedId?: string }>();
   const setActiveExecutionTargetId = useCallback((targetId: string, persisted = false) => {
     setSelection(current =>
@@ -838,15 +839,11 @@ export const AgentChat: FC<StackScreenProps<RootStackParameterList, 'AgentChat'>
         await directoryController.refresh();
         setConversationId(selectedConversationId);
         setLocalPeerId(identity.peerId);
-        const devices = await deviceNetworkService.listDevices();
-        const selectDevices = (values: readonly Device[]) =>
-          values.filter(device =>
-            device.peerId !== identity.peerId && device.trusted &&
-            (device.capabilities.agentLoop || device.platform === 'desktop' || device.platform === 'cli')
-          );
-        setAgentLoopDevices(selectDevices(devices));
+        const currentDevices = await deviceNetworkService.listDevices();
+        controller.signal.throwIfAborted();
+        setDevices(currentDevices);
         unsubscribe = deviceNetworkService.observeDevices(values => {
-          setAgentLoopDevices(selectDevices(values));
+          setDevices(values);
         });
       } catch (error) {
         if (!controller.signal.aborted) setInitializationError(safeAgentFailure(error));
@@ -982,7 +979,7 @@ export const AgentChat: FC<StackScreenProps<RootStackParameterList, 'AgentChat'>
           <AgentChatSession
             activeExecutionTargetId={selection.targetId}
             persistedId={selection.persistedId}
-            agentLoopDevices={agentLoopDevices}
+            devices={devices}
             conversationId={conversationId}
             localPeerId={localPeerId}
             setActiveExecutionTargetId={setActiveExecutionTargetId}

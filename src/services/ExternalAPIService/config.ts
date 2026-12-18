@@ -84,6 +84,7 @@ export function parseExternalAPIConfig(value: string | null): ExternalAPIConfig 
 
 export async function loadExternalAPIConfig(): Promise<ExternalAPIConfig | undefined> {
   const settings = await loadAISettings();
+  if (settings.defaultModel?.ownerPeerId) return undefined;
   const provider = settings.providers.find(item => item.id === settings.defaultModel?.providerId);
   const model = provider?.models.find(item => item.id === settings.defaultModel?.modelId);
   return provider && model
@@ -147,7 +148,7 @@ export interface AIProvider {
 export interface AISettings {
   version: 2;
   providers: AIProvider[];
-  defaultModel?: { providerId: string; modelId: string };
+  defaultModel?: { providerId: string; modelId: string; ownerPeerId?: string };
 }
 const AI_SETTINGS_KEY = 'memeloop_ai_settings_v2';
 const listeners = new Set<() => void>();
@@ -204,7 +205,7 @@ function normalizeAISettings(settings: AISettings): AISettings {
     };
   });
   const selected = settings.defaultModel;
-  if (selected && !providers.some(provider => provider.id === selected.providerId && provider.models.some(model => model.id === selected.modelId))) {
+  if (selected && !selected.ownerPeerId && !providers.some(provider => provider.id === selected.providerId && provider.models.some(model => model.id === selected.modelId))) {
     throw new Error('external_api_config_incomplete');
   }
   return { version: 2, providers, ...(selected ? { defaultModel: { ...selected } } : {}) };
@@ -311,21 +312,21 @@ export function saveAIModel(providerId: string, input: Omit<AIModel, 'id'> & { i
     if (!settings.defaultModel) settings.defaultModel = { providerId, modelId: model.id };
   });
 }
-export function setDefaultAIModel(providerId: string, modelId: string): Promise<AISettings> {
+export function setDefaultAIModel(providerId: string, modelId: string, ownerPeerId?: string): Promise<AISettings> {
   return mutateAISettings(settings => {
-    settings.defaultModel = { providerId, modelId };
+    settings.defaultModel = { providerId, modelId, ...(ownerPeerId && { ownerPeerId }) };
   });
 }
 export function removeAIProvider(providerId: string): Promise<AISettings> {
   return mutateAISettings(settings => {
     settings.providers = settings.providers.filter(provider => provider.id !== providerId);
-    if (settings.defaultModel?.providerId === providerId) delete settings.defaultModel;
+    if (!settings.defaultModel?.ownerPeerId && settings.defaultModel?.providerId === providerId) delete settings.defaultModel;
   });
 }
 export function removeAIModel(providerId: string, modelId: string): Promise<AISettings> {
   return mutateAISettings(settings => {
     const provider = settings.providers.find(item => item.id === providerId);
     if (provider) provider.models = provider.models.filter(model => model.id !== modelId);
-    if (settings.defaultModel?.providerId === providerId && settings.defaultModel.modelId === modelId) delete settings.defaultModel;
+    if (!settings.defaultModel?.ownerPeerId && settings.defaultModel?.providerId === providerId && settings.defaultModel.modelId === modelId) delete settings.defaultModel;
   });
 }

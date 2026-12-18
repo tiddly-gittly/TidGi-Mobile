@@ -5,6 +5,14 @@ import { loadAISettings, loadExternalAPIConfig } from '../../../../services/Exte
 import { ConfigFocusContext } from '../../focus';
 import { AIModelSettings } from '../AIModelSettings';
 import { AIProviderSettings } from '../AIProviderSettings';
+jest.mock('../../../../services/DeviceNetworkService', () => ({
+  deviceNetworkService: { start: jest.fn().mockResolvedValue(undefined) },
+}));
+const mockListShared = jest.fn().mockResolvedValue([]);
+jest.mock('memeloop/mobile', () => ({
+  ...jest.requireActual<typeof import('memeloop/mobile')>('memeloop/mobile'),
+  listSharedModelAccounts: () => mockListShared(),
+}));
 jest.mock('../AISettingsSelect', () => {
   const React = jest.requireActual<typeof import('react')>('react');
   return { AISettingsSelect: (props: object) => React.createElement('AISettingsSelect', props) };
@@ -53,6 +61,7 @@ interface TestNode {
     selected: boolean;
     onChangeText(value: string): void;
     onValueChange(value: string): void;
+    onChange(value: string): void;
     onPress(): void;
   };
   findAllByType(type: string): TestNode[];
@@ -178,6 +187,32 @@ it('opens the provider and existing model named by a remediation target', async 
   await act(async () => {
     await Promise.resolve();
     view.unmount();
+  });
+});
+
+it('selects a shared default without provisioning a local account', async () => {
+  mockValues.clear();
+  mockListShared.mockResolvedValueOnce([{
+    ownerPeerId: 'desktop',
+    ownerDisplayName: 'Windows',
+    providerId: 'shared',
+    models: [{ modelId: 'flash', wireModelId: 'Flash' }],
+  }]);
+  let view!: TestView;
+  await act(async () => {
+    view = create(<AIModelSettings />);
+    await Promise.resolve();
+  });
+  const picker = view.root.findAllByType('AISettingsSelect').find(item => item.props.label === 'AISettings.DefaultModel')!;
+  expect(picker.props.options[0].label).toBe('Flash');
+  await act(async () => {
+    picker.props.onChange(picker.props.options[0].value);
+    await Promise.resolve();
+  });
+  expect(await loadAISettings()).toMatchObject({ providers: [], defaultModel: { ownerPeerId: 'desktop', providerId: 'shared', modelId: 'flash' } });
+  await act(async () => {
+    view.unmount();
+    await Promise.resolve();
   });
 });
 
