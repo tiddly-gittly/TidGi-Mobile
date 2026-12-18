@@ -877,6 +877,15 @@
     "WireModel": "Wire model ID"
   },
   "DeviceNetwork": {
+    "ModelPurposes": "Model roles",
+    "SearchModels": "Search providers or models",
+    "SelectAll": "Select all",
+    "SelectMatches": "Select matches",
+    "SelectionCount": "{{selected}} / {{total}} selected",
+    "NoMatches": "No matching models",
+    "ShortcutHint": "Selected shared models appear first in the receiving device’s model picker.",
+    "Expand": "Expand",
+    "Collapse": "Collapse",
     "MoreSync": "More sync options",
     "SettingsSent": "Sent. Review and apply on the receiving device.",
     "SettingsApplied": "Selected settings applied.",

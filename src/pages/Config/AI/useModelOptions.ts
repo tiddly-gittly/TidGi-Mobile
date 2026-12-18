@@ -1,9 +1,10 @@
-import { listSharedModelAccounts, type SharedModelAccount } from 'memeloop/mobile';
+import { listSharedModelAccounts, prioritizeModels, type SharedModelAccount } from 'memeloop/mobile';
 import { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { deviceNetworkService } from '../../../services/DeviceNetworkService';
 import { useDeviceNetwork } from '../../../services/DeviceNetworkService/useDeviceNetwork';
 import type { AISettings } from '../../../services/ExternalAPIService/config';
+import { useConfigStore } from '../../../store/config';
 import { modelOptions } from '../../AgentChat/conversationModels';
 
 export function modelOptionId(selection: AISettings['defaultModel']) {
@@ -35,7 +36,9 @@ export function useModelOptions(settings: AISettings) {
       controller.abort();
     };
   }, [started, owners]);
-  const models = modelOptions(settings, undefined, t('AgentChat.ThisPhone'), shared ?? []).map(({ name, source, selection }) => ({
+  const shortcuts = useConfigStore(state => state.sharedModelShortcuts);
+  const options = modelOptions(settings, undefined, t('AgentChat.ThisPhone'), shared ?? []);
+  const models = prioritizeModels(options, shortcuts, item => item.selection).map(({ name, source, selection }) => ({
     value: modelOptionId(selection),
     label: name,
     description: source,

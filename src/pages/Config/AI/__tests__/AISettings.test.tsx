@@ -11,6 +11,7 @@ jest.mock('../../../../services/DeviceNetworkService/useDeviceNetwork', () => ({
   useDeviceNetwork: () => ({ started: true, devices: mockDevices, initializing: false }),
 }));
 const mockListShared = jest.fn<Promise<unknown[]>, []>().mockResolvedValue([]);
+jest.mock('../../../../store/config', () => ({ useConfigStore: () => ({}) }));
 jest.mock('memeloop/mobile', () => ({
   ...jest.requireActual<typeof import('memeloop/mobile')>('memeloop/mobile'),
   listSharedModelAccounts: () => mockListShared(),

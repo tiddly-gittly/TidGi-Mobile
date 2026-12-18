@@ -13,7 +13,8 @@ jest.mock('../../../../services/ExternalAPIService/config', () => ({
   loadAISettings: () => Promise.resolve({ defaultModel: { providerId: 'local', modelId: 'old' } }),
   setDefaultAIModel: (...arguments_: Parameters<typeof mockApplyModel>) => mockApplyModel(...arguments_),
 }));
-jest.mock('../../../../store/config', () => ({ useConfigStore: { getState: () => ({ workflowSettings: {} }) } }));
+const mockSaveConfig = jest.fn();
+jest.mock('../../../../store/config', () => ({ useConfigStore: { getState: () => ({ workflowSettings: {}, sharedModelShortcuts: {}, set: mockSaveConfig }) } }));
 const mockRefresh = jest.fn(() => Promise.resolve());
 const mockScan = jest.fn();
 let mockFocus: { field?: string } = {};
@@ -25,12 +26,18 @@ jest.mock('react-native', () => ({
   Linking: { openSettings: jest.fn() },
   StyleSheet: { create: (value: unknown) => value },
   View: 'View',
+  KeyboardAvoidingView: 'KeyboardAvoidingView',
   ScrollView: 'ScrollView',
+  FlatList: ({ data, renderItem }: { data: Array<{ id: string }>; renderItem: (input: { item: { id: string } }) => React.ReactNode }) => {
+    const react = jest.requireActual<typeof import('react')>('react');
+    return data.map(item => react.createElement(react.Fragment, { key: item.id }, renderItem({ item })));
+  },
 }));
 jest.mock('react-native-paper', () => ({
   ActivityIndicator: 'ActivityIndicator',
   Button: 'Button',
   IconButton: 'IconButton',
+  Searchbar: 'Searchbar',
   Portal: 'Portal',
   Menu: Object.assign(({ visible, anchor, children }: { visible: boolean; anchor: React.ReactNode; children: React.ReactNode }) => visible ? children : anchor, {
     Item: 'MenuItem',
@@ -154,6 +161,38 @@ describe('mobile device network settings', () => {
     });
     expect(mockApplyModel).toHaveBeenCalledWith('shared', 'new', 'sender', undefined);
     expect(deviceNetworkService.settingsInbox.snapshot()).toEqual([]);
+  });
+
+  it('keeps only filtered shortcuts when the search is cleared and preserves model assignments', async () => {
+    mockNetwork.devices = [{ peerId: 'sender', displayName: 'Desktop', trusted: true, trustMode: 'local-pairing', reachability: { state: 'online' } }];
+    const models = [{ modelId: 'one', name: 'Chat' }, { modelId: 'two', name: 'Vision' }];
+    const catalog = ['east', 'west'].map(providerId => ({ providerId, name: providerId, models }));
+    deviceNetworkService.settingsInbox.receive('sender', { kind: 'models', choices: { default: { providerId: 'east', modelId: 'two' } }, catalog });
+    await render();
+    await flush(() => {
+      view.root.findByProps({ accessibilityLabel: 'DeviceNetwork.MoreSync' }).props.onPress();
+    });
+    await flush(() => {
+      view.root.findByProps({ title: 'DeviceNetwork.Review' }).props.onPress();
+    });
+    await flush(() => {
+      view.root.findByProps({ label: 'DeviceNetwork.SelectAll' }).props.onPress();
+    });
+    await flush(() => {
+      view.root.findByType('Searchbar').props.onChangeText('east chat');
+    });
+    await flush(() => {
+      view.root.findByProps({ label: 'DeviceNetwork.SelectMatches' }).props.onPress();
+    });
+    await flush(() => {
+      view.root.findByType('Searchbar').props.onChangeText('');
+    });
+    expect(view.root.findByProps({ label: 'east (2)', status: 'indeterminate' })).toBeDefined();
+    await flush(() => {
+      view.root.findByProps({ children: 'DeviceNetwork.ApplySettings' }).props.onPress();
+    });
+    expect(mockSaveConfig).toHaveBeenCalledWith({ sharedModelShortcuts: { sender: ['["east","one"]'] } });
+    expect(mockApplyModel).not.toHaveBeenCalled();
   });
 
   it('shows the introducer and confirms a relay-only pairing without another approval', async () => {
