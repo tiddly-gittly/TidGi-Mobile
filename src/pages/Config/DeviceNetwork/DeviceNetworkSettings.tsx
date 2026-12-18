@@ -41,7 +41,7 @@ export function DeviceNetworkSettings() {
   const [generatedInvite, setGeneratedInvite] = useState('');
   const [busy, setBusy] = useState<string>();
   const [errorKey, setErrorKey] = useState<string>();
-  const [notice, setNotice] = useState<string>();
+  const [notice, setNotice] = useState<string | { confirmedPeerId: string }>();
   const [sharing, setSharing] = useState<Record<string, boolean>>({});
   const [pairingConsent, setPairingConsent] = useState<Record<string, boolean>>({});
   const actionInFlight = useRef(false);
@@ -82,6 +82,10 @@ export function DeviceNetworkSettings() {
     }
   }
   const disabled = busy !== undefined || !network.started || network.initializing;
+  async function connectAddress(value: string) {
+    const target = parseMobileDirectPairingAddress(value);
+    await network.connectDeviceAddress(target.peerId, { multiaddrs: target.multiaddrs });
+  }
   const scanner = useQRCodeScanner({
     onRawScan: data => {
       setInvite(data);
@@ -92,6 +96,13 @@ export function DeviceNetworkSettings() {
   });
   const sessions = network.pairingSessions.filter(session => session.status === 'pending');
   const trustedDevices = network.devices.filter(device => device.trusted === true);
+  // Local consent creates a trust record before the other device confirms.
+  useEffect(() => {
+    if (typeof notice !== 'object') return;
+    return deviceNetworkService.observeSync(result => {
+      if (result.peerId === notice.confirmedPeerId) setNotice('DeviceNetwork.Paired');
+    });
+  }, [notice]);
   const pendingPeers = new Set(sessions.map(session => session.remotePeerId));
   const pairedIds = JSON.stringify(trustedDevices.filter(device => device.trustMode === 'local-pairing').map(device => device.peerId).sort());
   useEffect(() => {
@@ -143,7 +154,7 @@ export function DeviceNetworkSettings() {
               void runAction('accept', async () => {
                 await network.acceptPairing(session.sessionId);
                 if (pairingConsent[session.sessionId]) await deviceNetworkService.setModelSharing(session.remotePeerId, true);
-                if (mounted.current) setNotice('DeviceNetwork.AcceptedLocally');
+                if (mounted.current) setNotice({ confirmedPeerId: session.remotePeerId });
               });
             }}
           >
@@ -267,7 +278,7 @@ export function DeviceNetworkSettings() {
         </>
       )}
       {!network.error && errorKey && <Text accessibilityRole='alert' style={{ color: theme.colors.error }}>{t(errorKey)}</Text>}
-      {notice && <Text accessibilityLiveRegion='polite'>{t(notice)}</Text>}
+      {notice && <Text accessibilityLiveRegion='polite'>{t(typeof notice === 'string' ? notice : 'DeviceNetwork.AcceptedLocally')}</Text>}
       {busy && <Text accessibilityLiveRegion='polite'>{t('DeviceNetwork.Working')}</Text>}
       {sessions.length > 0 && (
         <View testID='device-network-pairing-requests' style={styles.panel}>
@@ -356,8 +367,13 @@ export function DeviceNetworkSettings() {
               disabled={disabled || invite.trim() === ''}
               onPress={() => {
                 void runAction('pair', async () => {
-                  await network.requestPairingInvite(invite.trim());
-                  if (mounted.current) setMode('connect');
+                  const value = invite.trim();
+                  if (value.startsWith('/')) await connectAddress(value);
+                  else await network.requestPairingInvite(value);
+                  if (mounted.current) {
+                    setInvite('');
+                    setMode('connect');
+                  }
                 });
               }}
             >
@@ -456,8 +472,7 @@ export function DeviceNetworkSettings() {
             disabled={disabled || address.trim() === ''}
             onPress={() => {
               void runAction('pair', async () => {
-                const target = parseMobileDirectPairingAddress(address);
-                await network.connectDeviceAddress(target.peerId, { multiaddrs: target.multiaddrs });
+                await connectAddress(address);
                 if (mounted.current) setAdvanced(false);
               });
             }}

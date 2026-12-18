@@ -19,6 +19,7 @@ const mockScan = jest.fn();
 let mockFocus: { field?: string } = {};
 let mockNetwork: Record<string, unknown>;
 let mockScanHandler: (data: string) => void;
+let mockSyncListener: (result: { peerId: string }) => void;
 jest.mock('react-native', () => ({
   Alert: { alert: jest.fn() },
   Linking: { openSettings: jest.fn() },
@@ -57,6 +58,10 @@ jest.mock('../../../../hooks/useQRCodeScanner', () => ({
 jest.mock('../../../../services/DeviceNetworkService/useDeviceNetwork', () => ({ useDeviceNetwork: () => mockNetwork }));
 jest.mock('../../../../services/DeviceNetworkService', () => ({
   deviceNetworkService: {
+    observeSync: (listener: typeof mockSyncListener) => {
+      mockSyncListener = listener;
+      return jest.fn();
+    },
     settingsInbox: new (jest.requireActual<typeof import('memeloop/mobile')>('memeloop/mobile').SettingsInbox)(),
     isModelSharingEnabled: () => Promise.resolve(false),
     setModelSharing: (peerId: string, enabled: boolean) => mockShare(peerId, enabled),
@@ -266,6 +271,17 @@ describe('mobile device network settings', () => {
       byId('device-network-pair-invite').props.onPress();
     });
     expect(mockRequestInvite).toHaveBeenLastCalledWith('second-invite');
+    const address = '/ip4/192.168.1.8/tcp/9000/ws/p2p/desktop';
+    await flush(() => {
+      byId('device-network-paste-invite').props.onPress();
+    });
+    await flush(() => {
+      byId('device-network-pairing-invite-input').props.onChangeText(` ${address} `);
+    });
+    await flush(() => {
+      byId('device-network-pair-invite').props.onPress();
+    });
+    expect(mockConnectAddress).toHaveBeenCalledWith('desktop', { multiaddrs: [address] });
     expect(mockAccept).not.toHaveBeenCalled();
   });
 
@@ -335,6 +351,18 @@ describe('mobile device network settings', () => {
     expect(mockAccept).toHaveBeenCalledWith('session');
     expect(mockShare).not.toHaveBeenCalled();
     expect(view.root.findAllByType('Text').some(text => text.props.children === 'DeviceNetwork.AcceptedLocally')).toBe(true);
+    mockNetwork.pairingSessions = [];
+    mockNetwork.devices = [{ peerId: 'desktop', displayName: 'Desktop', trusted: true, trustMode: 'local-pairing', reachability: { state: 'online' } }];
+    await flush(() => {
+      view.update(<DeviceNetworkSettings />);
+      mockSyncListener({ peerId: 'other' });
+    });
+    expect(view.root.findAllByProps({ children: 'DeviceNetwork.AcceptedLocally' })).not.toHaveLength(0);
+    await flush(() => {
+      mockSyncListener({ peerId: 'desktop' });
+    });
+    expect(view.root.findAllByProps({ children: 'DeviceNetwork.AcceptedLocally' })).toHaveLength(0);
+    expect(view.root.findAllByProps({ children: 'DeviceNetwork.Paired' })).not.toHaveLength(0);
   });
 
   it('grants model access only after explicit consent and successful local confirmation', async () => {

@@ -689,6 +689,15 @@ export class DeviceNetworkService {
     return core.sendRpc(peerId, method, parameters, { ...options, presentedGrant });
   }
 
+  private readonly syncListeners = new Set<(result: SyncResult) => void>();
+
+  public observeSync(listener: (result: SyncResult) => void): () => void {
+    this.syncListeners.add(listener);
+    return () => {
+      this.syncListeners.delete(listener);
+    };
+  }
+
   public async syncWithDevice(peerId: string, options: DeviceSyncOptions = {}): Promise<SyncResult> {
     const core = this.requireCore();
     const presentedGrant = options.presentedGrant ?? await this.resolveOutboundGrant(peerId, {
@@ -699,7 +708,9 @@ export class DeviceNetworkService {
       protocols: ['/memeloop/sync/2.0.0'],
       rpcMethodScope: { mode: 'none' },
     });
-    return core.syncWithDevice(peerId, { ...options, presentedGrant });
+    const result = await core.syncWithDevice(peerId, { ...options, presentedGrant });
+    for (const listener of this.syncListeners) listener(result);
+    return result;
   }
 
   private createStandardCloudAdapter(): StandardDeviceCloudConnectionAdapter {
