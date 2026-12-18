@@ -270,10 +270,10 @@ export class MobileConversationDirectoryController {
         error: null,
         hasMoreNewer: direction === 'newer'
           ? page.hasMoreAfter
-          : this.snapshot.hasMoreNewer || page.hasMoreAfter || trimmed.evictedNewer,
+          : this.snapshot.hasMoreNewer || trimmed.evictedNewer,
         hasMoreOlder: direction === 'older'
           ? page.hasMoreBefore
-          : this.snapshot.hasMoreOlder || page.hasMoreBefore || trimmed.evictedOlder,
+          : this.snapshot.hasMoreOlder || trimmed.evictedOlder,
         items: trimmed.items,
         loadingInitial: false,
         loadingNewer: false,
