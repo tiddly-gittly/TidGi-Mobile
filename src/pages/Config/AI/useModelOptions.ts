@@ -22,7 +22,9 @@ export function useModelOptions(settings: AISettings) {
     }).catch(() => {
       if (!signal.aborted) setShared([]);
     });
-    return () => controller.abort();
+    return () => {
+      controller.abort();
+    };
   }, []);
   return modelOptions(settings, undefined, t('AgentChat.ThisPhone'), shared).map(({ name, source, selection }) => ({
     value: modelOptionId(selection),

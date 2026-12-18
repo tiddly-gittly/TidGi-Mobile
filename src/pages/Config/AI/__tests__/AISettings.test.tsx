@@ -8,7 +8,7 @@ import { AIProviderSettings } from '../AIProviderSettings';
 jest.mock('../../../../services/DeviceNetworkService', () => ({
   deviceNetworkService: { start: jest.fn().mockResolvedValue(undefined) },
 }));
-const mockListShared = jest.fn().mockResolvedValue([]);
+const mockListShared = jest.fn<Promise<unknown[]>, []>().mockResolvedValue([]);
 jest.mock('memeloop/mobile', () => ({
   ...jest.requireActual<typeof import('memeloop/mobile')>('memeloop/mobile'),
   listSharedModelAccounts: () => mockListShared(),
