@@ -1,4 +1,5 @@
 import React from 'react';
+import { deviceNetworkService } from '../../../../services/DeviceNetworkService';
 import { DeviceNetworkSettings } from '../DeviceNetworkSettings';
 jest.mock('../ConversationDefaultSettings', () => ({ ConversationDefaultSettings: () => null }));
 
@@ -7,6 +8,12 @@ const mockRequestLocal = jest.fn(() => Promise.resolve({ status: 'pending' }));
 const mockConnectAddress = jest.fn(() => Promise.resolve());
 const mockAccept = jest.fn(() => Promise.resolve());
 const mockShare = jest.fn((_id: string, _value: boolean) => Promise.resolve());
+const mockApplyModel = jest.fn((_provider: string, _model: string, _owner: string, _parameters: unknown) => Promise.resolve());
+jest.mock('../../../../services/ExternalAPIService/config', () => ({
+  loadAISettings: () => Promise.resolve({ defaultModel: { providerId: 'local', modelId: 'old' } }),
+  setDefaultAIModel: (...arguments_: Parameters<typeof mockApplyModel>) => mockApplyModel(...arguments_),
+}));
+jest.mock('../../../../store/config', () => ({ useConfigStore: { getState: () => ({ workflowSettings: {} }) } }));
 const mockRefresh = jest.fn(() => Promise.resolve());
 const mockScan = jest.fn();
 let mockFocus: { field?: string } = {};
@@ -17,10 +24,18 @@ jest.mock('react-native', () => ({
   Linking: { openSettings: jest.fn() },
   StyleSheet: { create: (value: unknown) => value },
   View: 'View',
+  ScrollView: 'ScrollView',
 }));
 jest.mock('react-native-paper', () => ({
   ActivityIndicator: 'ActivityIndicator',
   Button: 'Button',
+  IconButton: 'IconButton',
+  Portal: 'Portal',
+  Menu: Object.assign(({ visible, anchor, children }: { visible: boolean; anchor: React.ReactNode; children: React.ReactNode }) => visible ? children : anchor, {
+    Item: 'MenuItem',
+  }),
+  Dialog: Object.assign(({ children }: { children: React.ReactNode }) => children, { Title: 'DialogTitle', ScrollArea: 'DialogScroll', Actions: 'DialogActions' }),
+  Checkbox: { Item: 'CheckboxItem' },
   Chip: 'Chip',
   Divider: 'Divider',
   SegmentedButtons: 'SegmentedButtons',
@@ -41,7 +56,11 @@ jest.mock('../../../../hooks/useQRCodeScanner', () => ({
 }));
 jest.mock('../../../../services/DeviceNetworkService/useDeviceNetwork', () => ({ useDeviceNetwork: () => mockNetwork }));
 jest.mock('../../../../services/DeviceNetworkService', () => ({
-  deviceNetworkService: { isModelSharingEnabled: () => Promise.resolve(false), setModelSharing: (peerId: string, enabled: boolean) => mockShare(peerId, enabled) },
+  deviceNetworkService: {
+    settingsInbox: new (jest.requireActual<typeof import('memeloop/mobile')>('memeloop/mobile').SettingsInbox)(),
+    isModelSharingEnabled: () => Promise.resolve(false),
+    setModelSharing: (peerId: string, enabled: boolean) => mockShare(peerId, enabled),
+  },
 }));
 jest.mock(
   '../../../../services/DeviceNetworkService/cloudConfig',
@@ -113,6 +132,25 @@ async function render() {
 }
 
 describe('mobile device network settings', () => {
+  it('shows the current and offered models and applies the authenticated owner only after confirmation', async () => {
+    mockNetwork.devices = [{ peerId: 'sender', displayName: 'Desktop', trusted: true, trustMode: 'local-pairing', reachability: { state: 'online' } }];
+    deviceNetworkService.settingsInbox.receive('sender', { kind: 'models', choices: { default: { providerId: 'shared', modelId: 'new' } } });
+    await render();
+    await flush(() => {
+      view.root.findByProps({ accessibilityLabel: 'DeviceNetwork.MoreSync' }).props.onPress();
+    });
+    await flush(() => {
+      view.root.findByProps({ title: 'DeviceNetwork.Review' }).props.onPress();
+    });
+    expect(view.root.findByProps({ label: 'DeviceNetwork.Fields.default\nold · local → new · shared' })).toBeDefined();
+    expect(mockApplyModel).not.toHaveBeenCalled();
+    await flush(() => {
+      view.root.findByProps({ children: 'DeviceNetwork.ApplySettings' }).props.onPress();
+    });
+    expect(mockApplyModel).toHaveBeenCalledWith('shared', 'new', 'sender', undefined);
+    expect(deviceNetworkService.settingsInbox.snapshot()).toEqual([]);
+  });
+
   it('shows the introducer and confirms a relay-only pairing without another approval', async () => {
     const multiaddrs = ['/p2p/desktop/p2p-circuit/p2p/worker'];
     mockNetwork.devices = [{

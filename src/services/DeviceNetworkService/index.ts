@@ -39,6 +39,7 @@ import {
   WORKSPACE_IMPORT_RPC_REGISTRATIONS,
 } from 'memeloop/device-network';
 
+import { SettingsInbox, settingsOfferMethod } from 'memeloop/mobile';
 import { useWorkspaceStore } from '../../store/workspace';
 import { mobileAgentStorage } from '../AgentStorageService';
 import { buildMobileCapabilities } from './capabilities';
@@ -206,6 +207,7 @@ function createMobileCloudClient(configuration: DeviceNetworkCloudConfig): Cloud
 }
 
 export class DeviceNetworkService {
+  public readonly settingsInbox = new SettingsInbox();
   private readonly conversationSync = new MobileConversationSync(this);
 
   public setConversationSyncActive(active: boolean): void {
@@ -295,8 +297,13 @@ export class DeviceNetworkService {
       identity,
       capabilities,
       trustStore: this.trustStore,
-      rpcMethods: [...WORKSPACE_IMPORT_RPC_REGISTRATIONS, profileMethod],
-      rpcHandler: mobileProfile,
+      rpcMethods: [...WORKSPACE_IMPORT_RPC_REGISTRATIONS, profileMethod, settingsOfferMethod],
+      rpcHandler: async request => {
+        if (request.method !== settingsOfferMethod.method) return mobileProfile(request);
+        const peer = this.core?.getTrustedDevice(request.remotePeerId);
+        if (request.presentedGrant || peer?.trustMode !== 'local-pairing' || peer.revokedAt !== undefined) throw new Error('device_not_trusted');
+        return this.settingsInbox.receive(request.remotePeerId, request.parameters);
+      },
       authorizer: this.authorizer,
       bootstrapMultiaddrs,
       // Native NSD/Bonjour resolves LAN WebSocket services; Node mDNS stays disabled.
@@ -641,6 +648,7 @@ export class DeviceNetworkService {
   }
 
   public async removeTrustedDevice(peerId: string): Promise<void> {
+    this.settingsInbox.replace(peerId);
     await this.setModelSharing(peerId, false);
     await this.requireCore().removeTrustedDevice(peerId);
     await SecureStore.deleteItemAsync(pairingAddressKey(peerId));
@@ -668,7 +676,7 @@ export class DeviceNetworkService {
     options: DeviceStreamOptions = {},
   ): Promise<T> {
     const core = this.requireCore();
-    assertDeviceRpcRequest(method, parameters, WORKSPACE_IMPORT_RPC_REGISTRATIONS);
+    assertDeviceRpcRequest(method, parameters, [...WORKSPACE_IMPORT_RPC_REGISTRATIONS, settingsOfferMethod]);
     const parametersRecord = parameters !== null && typeof parameters === 'object' && !Array.isArray(parameters)
       ? parameters as Record<string, unknown>
       : undefined;

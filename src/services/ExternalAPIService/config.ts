@@ -148,7 +148,7 @@ export interface AIProvider {
 export interface AISettings {
   version: 2;
   providers: AIProvider[];
-  defaultModel?: { providerId: string; modelId: string; ownerPeerId?: string };
+  defaultModel?: import('memeloop/mobile').AgentModelConfig;
 }
 const AI_SETTINGS_KEY = 'memeloop_ai_settings_v2';
 const listeners = new Set<() => void>();
@@ -312,9 +312,9 @@ export function saveAIModel(providerId: string, input: Omit<AIModel, 'id'> & { i
     if (!settings.defaultModel) settings.defaultModel = { providerId, modelId: model.id };
   });
 }
-export function setDefaultAIModel(providerId: string, modelId: string, ownerPeerId?: string): Promise<AISettings> {
+export function setDefaultAIModel(providerId: string, modelId: string, ownerPeerId?: string, parameters?: import('memeloop/mobile').AgentModelParameters): Promise<AISettings> {
   return mutateAISettings(settings => {
-    settings.defaultModel = { providerId, modelId, ...(ownerPeerId && { ownerPeerId }) };
+    settings.defaultModel = { providerId, modelId, ...(ownerPeerId && { ownerPeerId }), ...(parameters && { parameters }) };
   });
 }
 export function removeAIProvider(providerId: string): Promise<AISettings> {

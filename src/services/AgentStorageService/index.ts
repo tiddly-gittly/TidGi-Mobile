@@ -1,4 +1,4 @@
-import type { MessageDetailPageRequest } from 'memeloop/mobile';
+import { lifecycleConversationIds, type MessageDetailPageRequest } from 'memeloop/mobile';
 import { MobileAttachmentReader } from './attachmentReader';
 import { MobileAttachmentSync } from './attachmentSync';
 import { MobileAttachmentUploads } from './attachmentUploads';
@@ -446,14 +446,36 @@ export class MobileAgentStorage implements FullAgentStorage, AtomicAgentRetrySto
     }
   }
 
+  private readonly inactiveListeners = new Set<(id: string) => void>();
+
+  public observeInactiveConversations(listener: (id: string) => void): () => void {
+    this.inactiveListeners.add(listener);
+    return () => {
+      this.inactiveListeners.delete(listener);
+    };
+  }
+
+  private async notifyInactive(events: readonly ConversationEvent[]) {
+    for (const id of lifecycleConversationIds(events)) {
+      const meta = await this.getConversationMeta(id);
+      if (meta?.lifecycle && meta.lifecycle.state !== 'active') {
+        for (const listener of this.inactiveListeners) listener(id);
+      }
+    }
+  }
+
   public async appendLocalEvent(draft: ConversationEventDraft): Promise<ConversationEvent> {
-    return this.eventMutations.appendLocalEvent(draft);
+    const event = await this.eventMutations.appendLocalEvent(draft);
+    await this.notifyInactive([event]);
+    return event;
   }
 
   public async appendLocalEventsAtomic(
     drafts: readonly ConversationEventDraft[],
   ): Promise<ConversationEvent[]> {
-    return this.eventMutations.appendLocalEventsAtomic(drafts);
+    const events = await this.eventMutations.appendLocalEventsAtomic(drafts);
+    await this.notifyInactive(events);
+    return events;
   }
 
   public async appendLocalMessage(draft: LocalChatMessageDraft): Promise<ChatMessage> {
@@ -461,7 +483,8 @@ export class MobileAgentStorage implements FullAgentStorage, AtomicAgentRetrySto
   }
 
   public async insertEventsIfAbsent(events: readonly ConversationEvent[]): Promise<void> {
-    return this.eventMutations.insertEventsIfAbsent(events);
+    await this.eventMutations.insertEventsIfAbsent(events);
+    await this.notifyInactive(events);
   }
 
   public async getConversationEventPage(

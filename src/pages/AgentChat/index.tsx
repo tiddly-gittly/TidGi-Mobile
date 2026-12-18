@@ -32,8 +32,8 @@ import {
 } from 'memeloop/mobile';
 import { type FC, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { useTranslation } from 'react-i18next';
-import { ScrollView, StyleSheet, Text, View } from 'react-native';
-import { Button, Dialog, IconButton, List, Menu, Portal, useTheme } from 'react-native-paper';
+import { StyleSheet, Text, View } from 'react-native';
+import { Button, IconButton, Menu, useTheme } from 'react-native-paper';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import type { RootStackParameterList } from '../../App';
@@ -57,6 +57,7 @@ import {
   releaseMobilePickedAttachment,
 } from './attachmentAdapter';
 import { MobileConversationDirectoryController, mobileConversationDirectoryErrorMessageKey } from './conversationDirectory';
+import { ConversationHistoryDialog } from './ConversationHistoryDialog';
 import { ConversationModelPicker } from './ConversationModelPicker';
 import { defaultConversationModel } from './conversationModels';
 import { ConversationSettings } from './ConversationSettings';
@@ -88,7 +89,6 @@ const styles = StyleSheet.create({
   container: { flex: 1 },
   headerTitle: { maxWidth: '100%' },
   headerTitleContent: { flexDirection: 'row-reverse' },
-  historyScroll: { maxHeight: '70%' },
   initializationError: { padding: 16 },
 });
 
@@ -819,7 +819,10 @@ export const AgentChat: FC<StackScreenProps<RootStackParameterList, 'AgentChat'>
           : await selectConversationEntry({
             requestedConversationId,
             defaultConversationId: useConfigStore.getState().defaultConversationId,
-            exists: async id => (await mobileAgentStorage.getConversationMeta(id)) !== null,
+            exists: async id => {
+              const meta = await mobileAgentStorage.getConversationMeta(id);
+              return !!meta && (meta.lifecycle?.state ?? 'active') === 'active';
+            },
             create: async () => {
               controller.signal.throwIfAborted();
               const id = createSecureDurableId('mobile-conversation');
@@ -874,6 +877,25 @@ export const AgentChat: FC<StackScreenProps<RootStackParameterList, 'AgentChat'>
   }, [directoryController, entryKey, localPeerId, t]);
 
   const activeTitle = directory.items.find(item => item.conversationId === conversationId)?.title;
+  useEffect(() => {
+    if (!conversationId || !directory.revision) return;
+    let current = true;
+    void mobileAgentStorage.getConversationMeta(conversationId).then(async meta => {
+      if (!current || !meta?.lifecycle || meta.lifecycle.state === 'active') return;
+      const next = directory.items.find(item => item.conversationId !== conversationId);
+      if (next) {
+        resolvedEntry.current = { key: entryKey, conversationId: next.conversationId };
+        setConversationId(next.conversationId);
+      } else {
+        await createConversation();
+      }
+    }).catch((error: unknown) => {
+      if (current) setInitializationError(safeAgentFailure(error));
+    });
+    return () => {
+      current = false;
+    };
+  }, [conversationId, directory.revision, directory.items, createConversation, entryKey]);
   useLayoutEffect(() => {
     navigation.setOptions({
       headerTitle: () => (
@@ -905,75 +927,20 @@ export const AgentChat: FC<StackScreenProps<RootStackParameterList, 'AgentChat'>
 
   return (
     <View style={[styles.container, { backgroundColor: theme.colors.background }]}>
-      <Portal>
-        <Dialog
-          visible={historyOpen}
+      {historyOpen && localPeerId && (
+        <ConversationHistoryDialog
+          conversationId={conversationId}
+          localPeerId={localPeerId}
+          directoryController={directoryController}
           onDismiss={() => {
             setHistoryOpen(false);
           }}
-        >
-          <Dialog.Title>{t('AgentChat.Conversations')}</Dialog.Title>
-          <Dialog.ScrollArea style={styles.historyScroll}>
-            <ScrollView keyboardShouldPersistTaps='handled'>
-              {directory.hasMoreNewer && (
-                <Button
-                  loading={directory.loadingNewer}
-                  disabled={directory.loadingNewer || directory.loadingOlder}
-                  onPress={() => {
-                    void directoryController.loadNewer();
-                  }}
-                >
-                  {t('AgentChat.LoadNewerConversations')}
-                </Button>
-              )}
-              {directory.items.map(conversation => (
-                <List.Item
-                  key={conversation.conversationId}
-                  title={conversation.title === DEFAULT_AGENT_DEFINITION_ID ? t('AgentChat.NewConversationTitle') : conversation.title}
-                  titleNumberOfLines={2}
-                  description={conversation.lastMessagePreview || undefined}
-                  descriptionNumberOfLines={1}
-                  left={props => <List.Icon {...props} icon={conversation.conversationId === conversationId ? 'chat' : 'chat-outline'} />}
-                  onPress={() => {
-                    resolvedEntry.current = { key: entryKey, conversationId: conversation.conversationId };
-                    setConversationId(conversation.conversationId);
-                    setHistoryOpen(false);
-                  }}
-                />
-              ))}
-              {directory.hasMoreOlder && (
-                <Button
-                  loading={directory.loadingOlder}
-                  disabled={directory.loadingNewer || directory.loadingOlder}
-                  onPress={() => {
-                    void directoryController.loadOlder();
-                  }}
-                >
-                  {t('AgentChat.LoadOlderConversations')}
-                </Button>
-              )}
-              {directory.error && (
-                <Button
-                  onPress={() => {
-                    void directoryController.refresh();
-                  }}
-                >
-                  {t('AgentChat.RetryConversations')}
-                </Button>
-              )}
-            </ScrollView>
-          </Dialog.ScrollArea>
-          <Dialog.Actions>
-            <Button
-              onPress={() => {
-                setHistoryOpen(false);
-              }}
-            >
-              {t('AgentChat.Close')}
-            </Button>
-          </Dialog.Actions>
-        </Dialog>
-      </Portal>
+          onSelect={id => {
+            resolvedEntry.current = { key: entryKey, conversationId: id };
+            setConversationId(id);
+          }}
+        />
+      )}
       {localPeerId && selection?.conversationId === conversationId
         ? (
           <AgentChatSession

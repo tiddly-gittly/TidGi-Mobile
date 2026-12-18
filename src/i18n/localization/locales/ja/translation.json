@@ -23,7 +23,7 @@
     "Title": "エージェントのワークフロー",
     "Description": "既定の送信方法、会話の圧縮しきい値、モデルを設定",
     "Builtin": "既定のエージェントワークフロー",
-    "LocalOnly": "この設定はこの端末での実行に使用します。リモート実行ではペアリング先の設定を使用します。",
+    "LocalOnly": "会話には実行端末の設定が適用されます。デバイス共有から選択した設定をペアリング先へ送信できます。",
     "UseDefaultModel": "既定のモデルを使用",
     "SendOptions": "送信方法",
     "Supplement": "このターンに追加",
@@ -769,6 +769,26 @@
     "WireModel": "API送信モデル ID"
   },
   "DeviceNetwork": {
+    "MoreSync": "同期オプション",
+    "SettingsSent": "送信しました。受信端末で確認して適用してください。",
+    "SettingsApplied": "選択した設定を適用しました。",
+    "SyncModels": "モデル設定を同期",
+    "SyncWorkflow": "アシスタント設定を同期",
+    "Review": "受信した設定を確認",
+    "ApplySettings": "適用",
+    "SendSettings": "送信",
+    "Dismiss": "無視",
+    "EmptyOffer": "この端末のモデルを選択してください。",
+    "EnableSharing": "この端末にモデルを共有してください。",
+    "CancelTransfer": "キャンセル",
+    "Fields": {
+      "default": "既定のモデル",
+      "free": "小型モデル",
+      "defaultSendMode": "送信方法",
+      "threshold": "圧縮のしきい値",
+      "manualModel": "圧縮モデル",
+      "noteHandoff": "ナレッジの引き継ぎ"
+    },
     "AcceptPairing": "Accept",
     "AccessToken": "Cloud access token",
     "ClearCloudConfiguration": "Clear cloud configuration",
@@ -903,6 +923,12 @@
     }
   },
   "AgentChat": {
+    "Trash": "ゴミ箱",
+    "MoveToTrash": "ゴミ箱に移動",
+    "Restore": "復元",
+    "Purge": "完全に削除",
+    "ConfirmPurge": "同期中のすべての端末からこの会話を完全に削除しますか？",
+    "CancelPurge": "キャンセル",
     "ParticipantGeneratePrompt": "generateImage を使って {{name}} のアバターを生成し、updateAvatar で生成した添付ファイルを設定してください。最初に提案する画像を説明してください。",
     "ParticipantGenerate": "アバターを生成",
     "ParticipantUpload": "アバターをアップロード",

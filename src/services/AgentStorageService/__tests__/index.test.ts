@@ -206,6 +206,36 @@ describe('MobileAgentStorage', () => {
 
   const storage = () => new MobileAgentStorage(() => Promise.resolve(database));
 
+  it('preserves the trash state on reopen and removes text even when old pages arrive again', async () => {
+    const current = storage();
+    const source = message('original', 1, 'private content');
+    const { conversationId } = source;
+    await current.insertMessagesIfAbsent([source]);
+    const change = (state: 'trash' | 'active' | 'purged', at: number): ConversationEvent => ({
+      kind: 'metadataPatch',
+      eventId: `edit:${at}`,
+      conversationId,
+      originSequence: at,
+      lamportClock: at,
+      timestamp: at,
+      originNodeId: 'desktop',
+      patch: { lifecycle: { state, at } },
+    });
+    await current.insertEventsIfAbsent([change('trash', 2)]);
+    const reopened = storage();
+    const list = (scope: 'active' | 'trash' | 'sync') => reopened.listConversationsPage({ query: { scope }, limit: 10, maxBytes: 65536 });
+    await expect(list('active')).resolves.toMatchObject({ items: [] });
+    await expect(list('trash')).resolves.toMatchObject({ items: [{ lastMessagePreview: 'private content' }] });
+    await reopened.insertEventsIfAbsent([change('active', 4), change('trash', 3)]);
+    await expect(list('active')).resolves.toMatchObject({ total: 1 });
+    await reopened.insertEventsIfAbsent([change('trash', 5), change('purged', 6)]);
+    await reopened.insertEventsIfAbsent([change('active', 4), change('active', 10)]);
+    await expect(list('trash')).resolves.toMatchObject({ items: [] });
+    await expect(list('sync')).resolves.toMatchObject({ items: [{ lifecycle: { state: 'purged' }, messageCount: 0 }] });
+    expect(await database.getAllAsync('SELECT eventId FROM conversation_events WHERE kind <> ?', ['omitted'])).toEqual([{ eventId: 'edit:6' }]);
+    expect(await database.getAllAsync('SELECT messageId FROM messages')).toEqual([]);
+  });
+
   it('reads one indexed tool result and parameters with bounded Unicode pages', async () => {
     const current = storage();
     const content = '漢🙂'.repeat(16000);

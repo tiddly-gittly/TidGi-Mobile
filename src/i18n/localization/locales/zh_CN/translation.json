@@ -23,7 +23,7 @@
     "Title": "智能体工作流",
     "Description": "设置默认发送方式、对话压缩阈值和模型",
     "Builtin": "默认智能体工作流",
-    "LocalOnly": "这些设置仅适用于本机执行。远程执行时使用配对设备上的设置。",
+    "LocalOnly": "对话使用执行设备上的设置。可在设备共享中将所选设置发送给配对设备。",
     "UseDefaultModel": "使用默认模型",
     "SendOptions": "发送方式",
     "Supplement": "补充到本轮",
@@ -855,6 +855,26 @@
     "WireModel": "实际模型 ID"
   },
   "DeviceNetwork": {
+    "MoreSync": "更多同步选项",
+    "SettingsSent": "已发送，请在接收设备上查看并应用。",
+    "SettingsApplied": "已应用所选设置。",
+    "SyncModels": "同步模型配置",
+    "SyncWorkflow": "同步助手设置",
+    "Review": "查看收到的设置",
+    "ApplySettings": "应用",
+    "SendSettings": "发送",
+    "Dismiss": "忽略",
+    "EmptyOffer": "请选择本机提供的模型。",
+    "EnableSharing": "请先向这台设备共享本机模型。",
+    "CancelTransfer": "取消",
+    "Fields": {
+      "default": "默认模型",
+      "free": "小模型",
+      "defaultSendMode": "发送方式",
+      "threshold": "压缩阈值",
+      "manualModel": "压缩模型",
+      "noteHandoff": "知识库交接"
+    },
     "AcceptPairing": "接受",
     "AccessToken": "云端访问令牌",
     "ClearCloudConfiguration": "清除云端配置",
@@ -989,6 +1009,12 @@
     }
   },
   "AgentChat": {
+    "Trash": "回收站",
+    "MoveToTrash": "移到回收站",
+    "Restore": "恢复会话",
+    "Purge": "彻底删除",
+    "ConfirmPurge": "彻底删除这条会话？此操作会同步至所有关联设备，删除后无法恢复。",
+    "CancelPurge": "取消",
     "ContinueConversation": "继续生成",
     "StopGenerating": "停止生成",
     "Parameters": {

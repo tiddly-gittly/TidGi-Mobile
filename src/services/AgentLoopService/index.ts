@@ -161,6 +161,7 @@ export class MobileAgentLoopService {
   private shutdownCompleted = false;
   private goalLifecycle?: () => void;
   private readonly inbox: ConversationInboxCoordinator;
+  private readonly unsubscribeInactive: () => void;
   private goalInitialization?: Promise<void>;
 
   public constructor(
@@ -203,7 +204,7 @@ export class MobileAgentLoopService {
         lifecycle: {
           acceptsInbox: async conversationId => {
             const meta = await storage.getConversationMeta(conversationId);
-            if (!meta) return false;
+            if (!meta || (meta.lifecycle && meta.lifecycle.state !== 'active')) return false;
             const definition = await context.resolveAgentDefinition?.(meta.definitionId, { conversationId });
             return Boolean(
               definition && !isConversationInboxDisabled(definition) && (await resolveAgentLoopCapabilities(context, { conversationId, definitionId: meta.definitionId })).inbox,
@@ -224,7 +225,10 @@ export class MobileAgentLoopService {
           await this.runtime.sendMessage({ conversationId: delivery.targetConversationId, message: root.content, requestId, requestPeerId: this.localNodeId, turnId: requestId });
         },
         storage,
-        canAccessConversation: async id => Boolean(await storage.getConversationMeta(id)),
+        canAccessConversation: async id => {
+          const meta = await storage.getConversationMeta(id);
+          return !!meta && (meta.lifecycle?.state ?? 'active') === 'active';
+        },
       }),
       goals: this.goals,
       storage,
@@ -282,6 +286,7 @@ export class MobileAgentLoopService {
         const resolvedDefinition = { ...definition, systemPrompt: definition.systemPrompt ?? '', tools: definition.tools ?? [], version: definition.version ?? '1' };
         if (!options?.conversationId) return resolvedDefinition;
         const metadata = await storage.getConversationMeta(options.conversationId);
+        if (metadata?.lifecycle && metadata.lifecycle.state !== 'active') return null;
         options.signal?.throwIfAborted();
         if (metadata && metadata.definitionId !== definitionId) throw new Error('conversation_definition_changed');
         const delta = metadata?.instanceDelta;
@@ -318,6 +323,19 @@ export class MobileAgentLoopService {
       runStateStore: storage,
       sha256Hex: mobileSha256Hex,
     });
+    this.unsubscribeInactive = storage.observeInactiveConversations(id => {
+      void this.stopConversation(id).catch((error: unknown) => {
+        console.warn('[MobileAgentLoop] Stop conversation', error);
+      });
+    });
+  }
+
+  private async stopConversation(id: string) {
+    await this.goals.pauseConversation(id);
+    for (const active of this.activeRuns.values()) {
+      if (active.conversationId === id) await this.cancelActiveRun(active);
+    }
+    await this.runtime.cancelAgent(id);
   }
 
   /** UI and local continuation both inspect the effective admitted MJS workflow. */
@@ -812,6 +830,7 @@ export class MobileAgentLoopService {
       throw new AggregateError(failures, 'mobile_agent_shutdown_cancel_failed');
     }
 
+    this.unsubscribeInactive();
     this.inbox.dispose();
     await this.runtime.dispose();
     for (const unsubscribe of this.progressSubscriptions.values()) unsubscribe();

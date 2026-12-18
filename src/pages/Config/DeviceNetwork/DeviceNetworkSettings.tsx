@@ -7,6 +7,7 @@ import { Alert, Linking, StyleSheet, View } from 'react-native';
 import { ActivityIndicator, Button, Divider, Switch, Text, TextInput, useTheme } from 'react-native-paper';
 import QRCode from 'react-native-qrcode-svg';
 import { ConversationDefaultSettings } from './ConversationDefaultSettings';
+import { DeviceSettingsTransfer } from './DeviceSettingsTransfer';
 
 import { useQRCodeScanner } from '../../../hooks/useQRCodeScanner';
 import { deviceNetworkService } from '../../../services/DeviceNetworkService';
@@ -71,6 +72,8 @@ export function DeviceNetworkSettings() {
     setNotice(undefined);
     try {
       await action();
+      if (mounted.current && key === 'sendSettings') setNotice('DeviceNetwork.SettingsSent');
+      if (mounted.current && key === 'applySettings') setNotice('DeviceNetwork.SettingsApplied');
     } catch (error) {
       if (mounted.current) setErrorKey(deviceNetworkErrorKey(error));
     } finally {
@@ -183,6 +186,14 @@ export function DeviceNetworkSettings() {
             >
               {t('DeviceNetwork.Sync')}
             </Button>
+          )}
+          {device.trusted && device.trustMode === 'local-pairing' && (
+            <DeviceSettingsTransfer
+              device={device}
+              disabled={disabled}
+              sharing={sharing[device.peerId]}
+              run={runAction}
+            />
           )}
         </View>
         {!details && device.trusted && device.trustMode === 'local-pairing' && shareSwitch(device.peerId, sharing[device.peerId], enabled => {

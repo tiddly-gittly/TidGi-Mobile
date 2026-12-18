@@ -8,7 +8,7 @@ import {
   type ConversationTombstoneEvent,
   normalizeCanonicalConversationEvents,
 } from 'memeloop';
-import { type ConversationMessageCursor } from 'memeloop/mobile';
+import { type ConversationMessageCursor, erasedConversationEvent } from 'memeloop/mobile';
 import { type DurableIdFactory } from '../SecureIdService';
 import { persistCausalClock } from './causalClock';
 import { type AgentSqlDatabase } from './storagePort';
@@ -208,6 +208,11 @@ export class MobileEventMutations {
           ? { dirtyConversationIds: new Set() }
           : undefined;
         const conversationIds = [...new Set(normalizedEvents.map(event => event.conversationId))];
+        const erased = new Set((await database.getAllAsync<{ conversationId: string }>(
+          `SELECT conversationId FROM conversations WHERE conversationId IN (SELECT value FROM json_each(?))
+           AND json_extract(metadataJson, '$.lifecycle.state') = 'purged'`,
+          [JSON.stringify(conversationIds)],
+        )).map(row => row.conversationId));
         for (const conversationId of conversationIds) {
           const previous = await this.context.readConversationRevision(database, conversationId);
           revisions.set(conversationId, {
@@ -226,7 +231,8 @@ export class MobileEventMutations {
         }
         const insertedByConversation = new Map<string, ConversationEvent[]>();
         const projectedByConversation = new Map<string, ChatMessage[]>();
-        for (const event of normalizedEvents) {
+        for (const source of normalizedEvents) {
+          const event = erased.has(source.conversationId) ? erasedConversationEvent(source) : source;
           if (!await this.context.insertRawEvent(database, event, true)) continue;
           const inserted = insertedByConversation.get(event.conversationId) ?? [];
           inserted.push(event);

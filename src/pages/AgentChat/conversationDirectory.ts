@@ -122,7 +122,7 @@ export class MobileConversationDirectoryController {
   private listeners = new Set<() => void>();
   private snapshot: MobileConversationDirectorySnapshot = EMPTY_SNAPSHOT;
 
-  public constructor(private readonly client: MobileConversationDirectoryClient) {}
+  public constructor(private readonly client: MobileConversationDirectoryClient, private readonly scope: 'active' | 'trash' = 'active') {}
 
   public readonly getSnapshot = (): MobileConversationDirectorySnapshot => this.snapshot;
 
@@ -186,6 +186,7 @@ export class MobileConversationDirectoryController {
 
   private async readLatest(signal: AbortSignal): Promise<Exclude<ConversationListPage, { reset: true }>> {
     const page = await this.client.listConversationsPage({
+      ...(this.scope === 'trash' && { query: { scope: this.scope } }),
       limit: MOBILE_CONVERSATION_DIRECTORY_PAGE_SIZE,
       maxBytes: MOBILE_CONVERSATION_DIRECTORY_MAX_BYTES,
     }, { signal });
@@ -239,6 +240,7 @@ export class MobileConversationDirectoryController {
     });
     try {
       const page = await this.client.listConversationsPage({
+        ...(this.scope === 'trash' && { query: { scope: this.scope } }),
         limit: MOBILE_CONVERSATION_DIRECTORY_PAGE_SIZE,
         maxBytes: MOBILE_CONVERSATION_DIRECTORY_MAX_BYTES,
         expectedRevision: revision,
