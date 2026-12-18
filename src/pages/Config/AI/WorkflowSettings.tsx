@@ -79,7 +79,7 @@ export function WorkflowSettings() {
       active = false;
     };
   }, []);
-  const models = useModelOptions(settings);
+  const { models } = useModelOptions(settings);
   const smallModelId = modelOptionId(smallModel);
   const defaultModel = models.find(model => model.value === modelOptionId(settings.defaultModel));
   return (

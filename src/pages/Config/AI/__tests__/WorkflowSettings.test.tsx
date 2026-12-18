@@ -7,8 +7,9 @@ jest.mock('react-native', () => ({ View: 'View', StyleSheet: { create: (value: u
 jest.mock('react-native-paper', () => ({ Text: 'Text', TextInput: 'TextInput', Switch: 'Switch', List: { Accordion: 'Accordion', Item: 'Item' } }));
 jest.mock('react-i18next', () => ({ useTranslation: () => ({ t: (key: string) => key }) }));
 jest.mock('../AISettingsSelect', () => ({ AISettingsSelect: 'Select' }));
-jest.mock('../../../../services/DeviceNetworkService', () => ({
-  deviceNetworkService: { start: jest.fn().mockResolvedValue(undefined), listDevices: jest.fn().mockResolvedValue([]) },
+jest.mock('../../../../services/DeviceNetworkService', () => ({ deviceNetworkService: {} }));
+jest.mock('../../../../services/DeviceNetworkService/useDeviceNetwork', () => ({
+  useDeviceNetwork: () => ({ started: true, devices: [], initializing: false }),
 }));
 jest.mock('../useAISettings', () => ({
   useAISettings: () => ({

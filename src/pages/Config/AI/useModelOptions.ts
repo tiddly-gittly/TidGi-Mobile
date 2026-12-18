@@ -2,6 +2,7 @@ import { listSharedModelAccounts, type SharedModelAccount } from 'memeloop/mobil
 import { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { deviceNetworkService } from '../../../services/DeviceNetworkService';
+import { useDeviceNetwork } from '../../../services/DeviceNetworkService/useDeviceNetwork';
 import type { AISettings } from '../../../services/ExternalAPIService/config';
 import { modelOptions } from '../../AgentChat/conversationModels';
 
@@ -13,11 +14,19 @@ export function modelOptionId(selection: AISettings['defaultModel']) {
 
 export function useModelOptions(settings: AISettings) {
   const { t } = useTranslation();
-  const [shared, setShared] = useState<SharedModelAccount[]>([]);
+  const { started, devices, initializing } = useDeviceNetwork();
+  const [shared, setShared] = useState<SharedModelAccount[]>();
+  // Heartbeats change lastSeen; only directory changes need another RPC.
+  const owners = devices.filter(device => device.trusted && device.trustMode === 'local-pairing')
+    .map(device => JSON.stringify([device.peerId, device.displayName, device.reachability.state])).sort().join('\n');
   useEffect(() => {
+    if (!started || !owners) {
+      setShared(undefined);
+      return;
+    }
     const controller = new AbortController();
     const { signal } = controller;
-    void deviceNetworkService.start().then(() => listSharedModelAccounts(deviceNetworkService, signal)).then(accounts => {
+    void listSharedModelAccounts(deviceNetworkService, signal).then(accounts => {
       if (!signal.aborted) setShared(accounts);
     }).catch(() => {
       if (!signal.aborted) setShared([]);
@@ -25,11 +34,12 @@ export function useModelOptions(settings: AISettings) {
     return () => {
       controller.abort();
     };
-  }, []);
-  return modelOptions(settings, undefined, t('AgentChat.ThisPhone'), shared).map(({ name, source, selection }) => ({
+  }, [started, owners]);
+  const models = modelOptions(settings, undefined, t('AgentChat.ThisPhone'), shared ?? []).map(({ name, source, selection }) => ({
     value: modelOptionId(selection),
     label: name,
     description: source,
     selection,
   }));
+  return { models, loading: initializing || (started && !!owners && !shared) };
 }

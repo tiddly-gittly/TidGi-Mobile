@@ -5,8 +5,10 @@ import { loadAISettings, loadExternalAPIConfig } from '../../../../services/Exte
 import { ConfigFocusContext } from '../../focus';
 import { AIModelSettings } from '../AIModelSettings';
 import { AIProviderSettings } from '../AIProviderSettings';
-jest.mock('../../../../services/DeviceNetworkService', () => ({
-  deviceNetworkService: { start: jest.fn().mockResolvedValue(undefined) },
+jest.mock('../../../../services/DeviceNetworkService', () => ({ deviceNetworkService: {} }));
+const mockDevices: { peerId: string; trusted: boolean; trustMode: string; reachability: { state: string }; lastSeen: number }[] = [];
+jest.mock('../../../../services/DeviceNetworkService/useDeviceNetwork', () => ({
+  useDeviceNetwork: () => ({ started: true, devices: mockDevices, initializing: false }),
 }));
 const mockListShared = jest.fn<Promise<unknown[]>, []>().mockResolvedValue([]);
 jest.mock('memeloop/mobile', () => ({
@@ -69,6 +71,7 @@ interface TestNode {
 }
 interface TestView {
   root: TestNode;
+  update(element: React.ReactElement): void;
   unmount(): void;
 }
 (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -190,19 +193,33 @@ it('opens the provider and existing model named by a remediation target', async 
   });
 });
 
-it('selects a shared default without provisioning a local account', async () => {
+it('refreshes a shared default on reconnect and ignores heartbeats', async () => {
   mockValues.clear();
+  mockListShared.mockClear();
+  mockDevices.push({ peerId: 'desktop', trusted: true, trustMode: 'local-pairing', reachability: { state: 'offline' }, lastSeen: 1 });
+  let view!: TestView;
+  await act(async () => {
+    view = create(<AIModelSettings />);
+    await Promise.resolve();
+  });
+  expect(view.root.findAllByType('AISettingsSelect')).toHaveLength(0);
   mockListShared.mockResolvedValueOnce([{
     ownerPeerId: 'desktop',
     ownerDisplayName: 'Windows',
     providerId: 'shared',
     models: [{ modelId: 'flash', wireModelId: 'Flash' }],
   }]);
-  let view!: TestView;
+  mockDevices[0].reachability.state = 'online';
   await act(async () => {
-    view = create(<AIModelSettings />);
+    view.update(<AIModelSettings />);
     await Promise.resolve();
   });
+  mockDevices[0].lastSeen++;
+  await act(async () => {
+    view.update(<AIModelSettings />);
+    await Promise.resolve();
+  });
+  expect(mockListShared).toHaveBeenCalledTimes(2);
   const picker = view.root.findAllByType('AISettingsSelect').find(item => item.props.label === 'AISettings.DefaultModel')!;
   expect(picker.props.options[0].label).toBe('Flash');
   await act(async () => {
@@ -210,6 +227,7 @@ it('selects a shared default without provisioning a local account', async () => 
     await Promise.resolve();
   });
   expect(await loadAISettings()).toMatchObject({ providers: [], defaultModel: { ownerPeerId: 'desktop', providerId: 'shared', modelId: 'flash' } });
+  mockDevices.length = 0;
   await act(async () => {
     view.unmount();
     await Promise.resolve();

@@ -16,7 +16,7 @@ export function AIModelSettings() {
   const { t } = useTranslation();
   const navigation = useNavigation<StackNavigationProp<RootStackParameterList>>();
   const { settings, ready, busy, error, catalog, run } = useAISettings();
-  const models = useModelOptions(settings);
+  const { models, loading } = useModelOptions(settings);
   const localDefault = settings.defaultModel?.ownerPeerId ? undefined : settings.defaultModel;
   const focus = useConfigFocus();
   const [providerId, setProviderId] = useState(focus.providerId ?? '');
@@ -51,7 +51,7 @@ export function AIModelSettings() {
   return (
     <View style={styles.container}>
       <Text>{t('AISettings.ModelHelp')}</Text>
-      {!settings.providers.length && !models.length && ready && (
+      {!settings.providers.length && !models.length && ready && !loading && (
         <>
           <Text>{t('AISettings.AddProviderFirst')}</Text>
           <Button
