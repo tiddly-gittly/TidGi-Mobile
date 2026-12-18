@@ -130,6 +130,7 @@ function message(messageId: string, role: ChatMessage['role'], lamportClock: num
 
 function createStorage(): MobileAgentStorage {
   return {
+    observeInactiveConversations: () => () => undefined,
     inbox: { listPending: jest.fn().mockResolvedValue([]) },
     listActive: jest.fn().mockResolvedValue([{ conversationId: 'conversation', runId: 'run-1', state: 'running' }]),
     getPendingConversationBranchReplacement: jest.fn().mockResolvedValue(null),
@@ -152,6 +153,20 @@ describe('MobileAgentLoopService', () => {
     mockGetRunStatus.mockResolvedValue({ runId: 'run-1', state: 'completed' });
     generatedMessage = undefined;
     runtimeContext = undefined;
+  });
+
+  it('pauses the goal and stops the affected conversation when a deletion is committed', async () => {
+    const storage = createStorage();
+    const unsubscribe = jest.fn();
+    const observe = jest.spyOn(storage, 'observeInactiveConversations').mockReturnValue(unsubscribe);
+    const service = new MobileAgentLoopService({} as ILLMProvider, 'phone-peer-id', storage);
+    const [[onInactive]] = observe.mock.calls;
+    onInactive('removed');
+    await new Promise<void>(resolve => setImmediate(resolve));
+    expect(mockPauseGoal).toHaveBeenCalledWith('removed');
+    expect(mockCancelAgent).toHaveBeenCalledWith('removed');
+    await service.shutdown();
+    expect(unsubscribe).toHaveBeenCalledTimes(1);
   });
 
   it('uses the same effective workflow query for Goal UI and local scheduling', async () => {
