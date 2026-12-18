@@ -361,7 +361,7 @@ export class MobileAgentLoopService {
     if (selection.ownerPeerId && selection.ownerPeerId !== this.localNodeId) {
       const route = await this.frameworkContext.resolvePeerModelRoute?.(selection);
       if (!route) throw new Error('peer_model_route_unavailable');
-      return { selection, model: resolveMobileCatalogModel(selection.providerId, route.wireModelId) };
+      return { selection, model: route.catalogModel ?? resolveMobileCatalogModel(selection.providerId, route.wireModelId) };
     }
     const route = this.frameworkContext.modelProviderRegistry?.resolve(selection.providerId, selection.modelId);
     const model = this.modelProviderRegistry?.getCatalogModel

@@ -136,7 +136,15 @@ describe('Mobile real MemeLoop runtime without WebCrypto', () => {
     const service = new MobileAgentLoopService(local, 'phone', storage, namespace => `${namespace}-${++sequence}`, null, createMobileModelRegistry([]), {
       resolvePeerModelRoute: config => {
         if (!allowed) return Promise.reject(new Error('revoked'));
-        return Promise.resolve({ ...config, parameters: config.parameters ?? {}, remote: true, apiMode: 'chat-completions', wireModelId: 'wire', provider: remote });
+        return Promise.resolve({
+          ...config,
+          parameters: config.parameters ?? {},
+          remote: true,
+          apiMode: 'responses',
+          wireModelId: 'wire',
+          provider: remote,
+          catalogModel: { id: 'model', name: 'Shared', reasoning: true, reasoningEfforts: ['low', 'max'], attachment: false, toolCall: true },
+        });
       },
     });
     try {
@@ -149,6 +157,7 @@ describe('Mobile real MemeLoop runtime without WebCrypto', () => {
         patch: { definitionId: 'memeloop:general-assistant', executionPeerId: 'phone', isUserInitiated: true, instanceDelta: { agentFrameworkConfig: { prompts: [] } } },
       });
       await saveConversationModel(storage, conversationId, 'phone', selection, 'select-peer');
+      expect((await service.getConversationModelParameters(conversationId)).model?.reasoningEfforts).toEqual(['low', 'max']);
       await service.setConversationModelParameters(conversationId, { ...selection, parameters: { temperature: 0.4 } });
       expect(await storage.getConversationMeta(conversationId)).toMatchObject({
         executionPeerId: 'phone',
