@@ -9,7 +9,8 @@ export interface ConfigState {
   /** Local-device chat entry. Undefined creates a new conversation on entry. */
   defaultConversationId?: string;
   workflowSettings: Record<string, WorkflowSettings>;
-  smallModel?: Pick<AgentModelConfig, 'providerId' | 'modelId'>;
+  sharedModelShortcuts: Record<string, string[]>;
+  smallModel?: AgentModelConfig;
   analyticsOptOut: boolean;
   androidHardwareAcceleration?: boolean;
   /** the initial value should be undefined, so an initial true value won't immediately trigger autoOpen */
@@ -34,6 +35,7 @@ export interface ConfigState {
 const defaultConfig: ConfigState = {
   defaultConversationId: undefined,
   workflowSettings: {},
+  sharedModelShortcuts: {},
   smallModel: undefined,
   analyticsOptOut: false,
   androidHardwareAcceleration: true,

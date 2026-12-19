@@ -10,11 +10,14 @@ import { useConfigFocus } from '../focus';
 import { AISettingsSelect } from './AISettingsSelect';
 import { styles } from './styles';
 import { useAISettings } from './useAISettings';
+import { modelOptionId, useModelOptions } from './useModelOptions';
 
 export function AIModelSettings() {
   const { t } = useTranslation();
   const navigation = useNavigation<StackNavigationProp<RootStackParameterList>>();
   const { settings, ready, busy, error, catalog, run } = useAISettings();
+  const { models, loading } = useModelOptions(settings);
+  const localDefault = settings.defaultModel?.ownerPeerId ? undefined : settings.defaultModel;
   const focus = useConfigFocus();
   const [providerId, setProviderId] = useState(focus.providerId ?? '');
   const [id, setId] = useState<string>();
@@ -25,15 +28,15 @@ export function AIModelSettings() {
   const focusApplied = useRef(false);
   const provider = settings.providers.find(item => item.id === providerId);
   useEffect(() => {
-    if (ready && !provider) setProviderId(settings.defaultModel?.providerId ?? settings.providers.at(0)?.id ?? '');
+    if (ready && !provider) setProviderId(localDefault?.providerId ?? settings.providers.at(0)?.id ?? '');
     if (!focusApplied.current && ready && provider && (focus.field === 'model' || focus.field === 'api-mode')) {
       focusApplied.current = true;
       setId(
-        provider.models.find(model => model.id === focus.modelId)?.id ?? provider.models.find(model => model.id === settings.defaultModel?.modelId)?.id ??
+        provider.models.find(model => model.id === focus.modelId)?.id ?? provider.models.find(model => model.id === localDefault?.modelId)?.id ??
           provider.models.at(0)?.id,
       );
     }
-  }, [provider, settings, focus.field, focus.modelId, ready]);
+  }, [provider, settings, localDefault, focus.field, focus.modelId, ready]);
   useEffect(() => {
     const model = provider?.models.find(item => item.id === id);
     setName(model?.name ?? '');
@@ -48,7 +51,7 @@ export function AIModelSettings() {
   return (
     <View style={styles.container}>
       <Text>{t('AISettings.ModelHelp')}</Text>
-      {!settings.providers.length && ready && (
+      {!settings.providers.length && !models.length && ready && !loading && (
         <>
           <Text>{t('AISettings.AddProviderFirst')}</Text>
           <Button
@@ -73,21 +76,19 @@ export function AIModelSettings() {
           }}
         />
       )}
-      {settings.providers.some(item => item.models.length > 0) && (
+      {!!models.length && (
         <AISettingsSelect
           label={t('AISettings.DefaultModel')}
-          value={settings.defaultModel ? JSON.stringify([settings.defaultModel.providerId, settings.defaultModel.modelId]) : undefined}
+          value={modelOptionId(settings.defaultModel)}
           disabled={busy}
-          options={settings.providers.flatMap(item =>
-            item.models.map(model => ({ value: JSON.stringify([item.id, model.id]), label: item.name + ' · ' + model.name, description: model.wireModelId }))
-          )}
+          options={models}
           onChange={value => {
-            const [selectedProvider, selectedModel] = JSON.parse(value) as [string, string];
-            void run(() => setDefaultAIModel(selectedProvider, selectedModel));
+            const selected = models.find(model => model.value === value)!.selection;
+            void run(() => setDefaultAIModel(selected.providerId, selected.modelId, selected.ownerPeerId));
           }}
         />
       )}
-      {settings.providers.some(item => item.models.length > 0) && !settings.defaultModel && <Text>{t('AISettings.NoDefault')}</Text>}
+      {!!models.length && !settings.defaultModel && <Text>{t('AISettings.NoDefault')}</Text>}
       {!!provider && (
         <>
           {!!provider.models.length && (

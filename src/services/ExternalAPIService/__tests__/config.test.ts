@@ -175,6 +175,15 @@ describe('named AI provider and model settings', () => {
     await removeAIModel(providerId, 'model-generated');
     expect(await loadExternalAPIConfig()).toBeUndefined();
   });
+  it('keeps a shared default when a matching local route is removed', async () => {
+    await saveExternalAPIConfig({ apiKey: 'secret', baseURL: 'https://example.test', providerId: 'same', modelId: 'same-model', wireModelId: 'wire', apiMode: 'responses' });
+    await setDefaultAIModel('same', 'same-model', 'desktop');
+    expect(await loadExternalAPIConfig()).toBeUndefined();
+    await removeAIModel('same', 'same-model');
+    await removeAIProvider('same');
+    expect((await loadAISettings()).defaultModel).toEqual({ ownerPeerId: 'desktop', providerId: 'same', modelId: 'same-model' });
+  });
+
   it('serializes concurrent edits and does not resurrect deleted legacy defaults', async () => {
     await saveExternalAPIConfig({ apiKey: 'secret', baseURL: 'https://example.test', providerId: 'old', modelId: 'old-model', wireModelId: 'wire', apiMode: 'chat-completions' });
     await Promise.all([

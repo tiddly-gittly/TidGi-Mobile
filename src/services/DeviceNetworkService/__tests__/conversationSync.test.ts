@@ -4,7 +4,7 @@ import { type ConversationSyncService, MobileConversationSync } from '../convers
 const flush = async () => {
   for (let index = 0; index < 12; index++) await Promise.resolve();
 };
-const device = (peerId: string, trusted: boolean) => ({ peerId, trusted }) as Device;
+const device = (peerId: string, trusted: boolean, state: Device['reachability']['state'] = 'online') => ({ peerId, trusted, reachability: { state, paths: [] } });
 const success = { ok: true, complete: true } as SyncResult;
 
 describe('foreground conversation synchronization', () => {
@@ -49,17 +49,20 @@ describe('foreground conversation synchronization', () => {
     sync.setActive(false);
   });
 
-  it('continues past unavailable peers and resumes an incomplete frontier promptly', async () => {
+  it('syncs live connections first, then discovered peers, and picks up reconnects on the next pass', async () => {
     const syncWithDevice = jest.fn<ReturnType<ConversationSyncService['syncWithDevice']>, Parameters<ConversationSyncService['syncWithDevice']>>().mockRejectedValueOnce(
       new Error('offline'),
     ).mockResolvedValue({ ...success, complete: false });
-    const sync = new MobileConversationSync({ listDevices: () => Promise.resolve([device('offline', true), device('desktop', true)]), syncWithDevice });
+    const devices = [device('saved', true, 'offline'), device('lan', true, 'nearby'), device('dialing', true, 'connecting'), device('desktop', true)];
+    const sync = new MobileConversationSync({ listDevices: () => Promise.resolve(devices), syncWithDevice });
     sync.setActive(true);
     await flush();
-    expect(syncWithDevice).toHaveBeenCalledTimes(2);
+    expect(syncWithDevice.mock.calls.map(([id]) => id)).toEqual(['desktop', 'lan']);
+    devices[0] = device('saved', true);
+    syncWithDevice.mockClear();
     jest.advanceTimersByTime(1_000);
     await flush();
-    expect(syncWithDevice).toHaveBeenCalledTimes(4);
+    expect(syncWithDevice.mock.calls.map(([id]) => id)).toEqual(['saved', 'desktop', 'lan']);
     sync.setActive(false);
   });
 });

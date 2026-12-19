@@ -5,9 +5,9 @@ settings:
   excludeLinksFromLockfile: false
 
 overrides:
-  '@memeloop/libp2p': 0.3.8
-  memeloop: 0.3.23
-  '@memeloop/react-ui': 0.2.21
+  '@memeloop/libp2p': 0.3.9
+  memeloop: 0.3.29
+  '@memeloop/react-ui': 0.2.23
 
 importers:
 
@@ -20,11 +20,11 @@ importers:
         specifier: ^15.0.3
         version: 15.0.3(expo-font@14.0.11(expo@54.0.33(@babel/core@7.26.8(supports-color@8.1.1))(react-native-webview@13.15.0(react-native@0.81.5(@babel/core@7.26.8(supports-color@8.1.1))(@types/react@19.1.17)(react@19.1.0)(supports-color@8.1.1))(react@19.1.0))(react-native@0.81.5(@babel/core@7.26.8(supports-color@8.1.1))(@types/react@19.1.17)(react@19.1.0)(supports-color@8.1.1))(react@19.1.0)(supports-color@8.1.1))(react-native@0.81.5(@babel/core@7.26.8(supports-color@8.1.1))(@types/react@19.1.17)(react@19.1.0)(supports-color@8.1.1))(react@19.1.0))(react-native@0.81.5(@babel/core@7.26.8(supports-color@8.1.1))(@types/react@19.1.17)(react@19.1.0)(supports-color@8.1.1))(react@19.1.0)
       '@memeloop/libp2p':
-        specifier: 0.3.8
-        version: 0.3.8(memeloop@0.3.23(@ai-sdk/openai@4.0.20(zod@4.4.3)))
+        specifier: 0.3.9
+        version: 0.3.9(memeloop@0.3.29(@ai-sdk/openai@4.0.20(zod@4.4.3)))
       '@memeloop/react-ui':
-        specifier: 0.2.21
-        version: 0.2.21(2038c2f6e2979d31c5d7cfb48bf380ac)
+        specifier: 0.2.23
+        version: 0.2.23(912e9076dcee7c72baa1bf27945d0487)
       '@noble/ed25519':
         specifier: ^2.2.3
         version: 2.3.0
@@ -161,8 +161,8 @@ importers:
         specifier: ^4.17.21
         version: 4.17.21
       memeloop:
-        specifier: 0.3.23
-        version: 0.3.23(@ai-sdk/openai@4.0.20(zod@4.4.3))
+        specifier: 0.3.29
+        version: 0.3.29(@ai-sdk/openai@4.0.20(zod@4.4.3))
       p-timeout:
         specifier: ^6.1.4
         version: 6.1.4
@@ -2473,9 +2473,6 @@ packages:
     resolution: {integrity: sha512-u3UPsIilWKOM3F9CXtrG8LEJmNxwoCQC/XVj4IKYXvvpx7QIi/Kg1LI5uDmDpKlac62NUtX7eLjRh+jVZcLOzw==}
     engines: {node: ^14.15.0 || ^16.10.0 || >=18.0.0}
 
-  '@jitl/quickjs-ffi-types@0.32.0':
-    resolution: {integrity: sha512-v9T+GQpmk43VDJ7d72sf0Nexhk+ArvtUihW27dy7lqAl0zBObFKtSBBIm5RBjwIhE8VwsPPm9PNuvPvNqLWUEg==}
-
   '@jridgewell/gen-mapping@0.3.13':
     resolution: {integrity: sha512-2kkt/7niJ6MgEPxF0bYdQ6etZaA+fQvDcLKckhy1yIQOzaoKjBBjSj63/aLVjYE3qhRt5dvM+uUyfCg6UKCBbA==}
 
@@ -2575,13 +2572,13 @@ packages:
   '@libp2p/websockets@10.1.21':
     resolution: {integrity: sha512-2iItZGEfTlGFUEcFCghtlsIiQ+fBowopysBB/8ya0MvZkRic/6o9oSklWT5pWDmXtmqmbp1Dko/iLcBOhDOgFw==}
 
-  '@memeloop/libp2p@0.3.8':
-    resolution: {integrity: sha512-xJ0F0wCHO0oFqcje7lgcERJkyIHTvGPSwMXgbdvY3MhBClz3574fQz3EX1EmXLJ562ZDGACx9Jt84mawW4TYBw==}
+  '@memeloop/libp2p@0.3.9':
+    resolution: {integrity: sha512-nCd5NGEDg4HmJbf9aHS5vVf1rSW7DYXNGWd/iV35m5wSNjIp4q5mj1crb7L4QYsX4KG4+mowPEBryEbxZrszMA==}
     peerDependencies:
-      memeloop: 0.3.23
+      memeloop: 0.3.29
 
-  '@memeloop/react-ui@0.2.21':
-    resolution: {integrity: sha512-BW/uIKnMgLDBjo0TiGWDT1aRRdpHzJJAg2RNayUjuwq6TCA74W5T1pIUUpbBzqQgBohEvZ6L+4shrH4sRmJ/Mg==}
+  '@memeloop/react-ui@0.2.23':
+    resolution: {integrity: sha512-nmmJG9/qaesVpMHJIBbp0upAPoonW3F/a9/kYjFJk7IbxB+7HhxF1bejkkeasofZsbYwSfOsegDVM8z3mkHq1w==}
     peerDependencies:
       '@assistant-ui/react': ^0.15.16
       '@emotion/react': '>=11.0.0 <12.0.0'
@@ -2593,7 +2590,7 @@ packages:
       '@rjsf/utils': '>=6.0.0'
       '@rjsf/validator-ajv8': '>=6.0.0'
       material-ui-cron: '>=2.0.0'
-      memeloop: 0.3.23
+      memeloop: 0.3.29
       react: '>=18.0.0'
       react-dom: '>=18.0.0'
       react-native: '>=0.78.0'
@@ -6080,6 +6077,7 @@ packages:
 
   fontfaceobserver@2.3.0:
     resolution: {integrity: sha512-6FPvD/IVyT4ZlNe7Wcn5Fb/4ChigpucKYSvD6a+0iMoLn2inpo711eyIcKjmDtE5XNcgAkSH9uN/nfAeZzHEfg==}
+    deprecated: No longer maintained. All modern browsers support the CSS Font Loading API (document.fonts and FontFace); use that instead.
 
   for-each@0.3.3:
     resolution: {integrity: sha512-jqYfLp7mo9vIyQf8ykW2v7A+2N4QjeCeI5+Dz9XraiO1ign81wjiH7Fb9vSOWvQfNtmSa4H2RoQTrrXivdUZmw==}
@@ -7354,8 +7352,8 @@ packages:
   mdn-data@2.0.14:
     resolution: {integrity: sha512-dn6wd0uw5GsdswPFfsgMp5NSB0/aDe6fK94YJV/AJDYXL6HVLWBsxeq7js7Ad+mU2K9LAlwpk6kN2D5mwCPVow==}
 
-  memeloop@0.3.23:
-    resolution: {integrity: sha512-oJz+PIwB4GMyiro6C2rZUnA3SBpHzPhgsHDwAoIc/XPKXWTVG4y/dOfh+9Gm2lHwRU5WVLSynf5vIaDmVb6WrQ==}
+  memeloop@0.3.29:
+    resolution: {integrity: sha512-w4e9vVKesglvmutSZvCjOFkQEsZHAbqRaEIcJLPAaq/UnxZS7SWV8FU8lQuzVlf++9x3mf4xB249K7ls1M/Xzw==}
     peerDependencies:
       '@ai-sdk/anthropic': ^4.0.19
       '@ai-sdk/azure': ^4.0.0
@@ -8175,9 +8173,6 @@ packages:
 
   queue@6.0.2:
     resolution: {integrity: sha512-iHZWu+q3IdFZFX36ro/lKBkSvfkztY5Y7HMiPlOUjhupPcG2JMfst2KKEpu5XndviX/3UhFbRngUPNKtgvtZiA==}
-
-  quickjs-emscripten-core@0.32.0:
-    resolution: {integrity: sha512-QFnPfjFey8EqknSrSxe1hZrf1/8z7/6s1QzGOmKo6++02r7QRRX7ZoyNaZh7JuVjWsVW87KnQrbZqnHkOAzUyg==}
 
   race-event@1.6.1:
     resolution: {integrity: sha512-vi7WH5g5KoTFpu2mme/HqZiWH14XSOtg5rfp6raBskBHl7wnmy3F/biAIyY5MsK+BHWhoPhxtZ1Y2R7OHHaWyQ==}
@@ -12355,8 +12350,6 @@ snapshots:
       '@types/yargs': 17.0.32
       chalk: 4.1.2
 
-  '@jitl/quickjs-ffi-types@0.32.0': {}
-
   '@jridgewell/gen-mapping@0.3.13':
     dependencies:
       '@jridgewell/sourcemap-codec': 1.5.5
@@ -12631,7 +12624,7 @@ snapshots:
       - bufferutil
       - utf-8-validate
 
-  '@memeloop/libp2p@0.3.8(memeloop@0.3.23(@ai-sdk/openai@4.0.20(zod@4.4.3)))':
+  '@memeloop/libp2p@0.3.9(memeloop@0.3.29(@ai-sdk/openai@4.0.20(zod@4.4.3)))':
     dependencies:
       '@chainsafe/libp2p-noise': 17.0.0
       '@chainsafe/libp2p-yamux': 8.0.1
@@ -12651,13 +12644,13 @@ snapshots:
       '@multiformats/multiaddr-matcher': 3.0.2
       '@noble/hashes': 2.4.0
       libp2p: 3.3.11
-      memeloop: 0.3.23(@ai-sdk/openai@4.0.20(zod@4.4.3))
+      memeloop: 0.3.29(@ai-sdk/openai@4.0.20(zod@4.4.3))
       uint8arrays: 6.1.1
     transitivePeerDependencies:
       - bufferutil
       - utf-8-validate
 
-  '@memeloop/react-ui@0.2.21(2038c2f6e2979d31c5d7cfb48bf380ac)':
+  '@memeloop/react-ui@0.2.23(912e9076dcee7c72baa1bf27945d0487)':
     dependencies:
       '@assistant-ui/react': 0.15.17(@types/react@19.1.17)(immer@10.1.1)(react-dom@18.2.0(react@19.1.0))(react@19.1.0)(use-sync-external-store@1.2.2(react@19.1.0))
       '@emotion/react': 11.14.0(@types/react@19.1.17)(react@19.1.0)(supports-color@8.1.1)
@@ -12665,7 +12658,7 @@ snapshots:
       '@mui/icons-material': 9.4.0(@mui/material@9.4.0(@emotion/react@11.14.0(@types/react@19.1.17)(react@19.1.0)(supports-color@8.1.1))(@emotion/styled@11.14.1(@emotion/react@11.14.0(@types/react@19.1.17)(react@19.1.0)(supports-color@8.1.1))(@types/react@19.1.17)(react@19.1.0)(supports-color@8.1.1))(@types/react@19.1.17)(react-dom@18.2.0(react@19.1.0))(react@19.1.0))(@types/react@19.1.17)(react@19.1.0)
       '@mui/material': 9.4.0(@emotion/react@11.14.0(@types/react@19.1.17)(react@19.1.0)(supports-color@8.1.1))(@emotion/styled@11.14.1(@emotion/react@11.14.0(@types/react@19.1.17)(react@19.1.0)(supports-color@8.1.1))(@types/react@19.1.17)(react@19.1.0)(supports-color@8.1.1))(@types/react@19.1.17)(react-dom@18.2.0(react@19.1.0))(react@19.1.0)
       markdown-to-jsx: 9.8.2(react-native@0.81.5(@babel/core@7.26.8(supports-color@8.1.1))(@types/react@19.1.17)(react@19.1.0)(supports-color@8.1.1))(react@19.1.0)
-      memeloop: 0.3.23(@ai-sdk/openai@4.0.20(zod@4.4.3))
+      memeloop: 0.3.29(@ai-sdk/openai@4.0.20(zod@4.4.3))
       morphdom: 2.7.7
       react: 19.1.0
     optionalDependencies:
@@ -18292,7 +18285,7 @@ snapshots:
 
   mdn-data@2.0.14: {}
 
-  memeloop@0.3.23(@ai-sdk/openai@4.0.20(zod@4.4.3)):
+  memeloop@0.3.29(@ai-sdk/openai@4.0.20(zod@4.4.3)):
     dependencies:
       '@types/json-schema': 7.0.15
       acorn: 8.17.0
@@ -18300,7 +18293,6 @@ snapshots:
       ajv: 8.20.0
       croner: 9.1.0
       json5: 2.2.3
-      quickjs-emscripten-core: 0.32.0
       semver: 7.8.5
       unicode-segmenter: 0.17.3
       zod: 4.4.3
@@ -19155,10 +19147,6 @@ snapshots:
   queue@6.0.2:
     dependencies:
       inherits: 2.0.4
-
-  quickjs-emscripten-core@0.32.0:
-    dependencies:
-      '@jitl/quickjs-ffi-types': 0.32.0
 
   race-event@1.6.1:
     dependencies:

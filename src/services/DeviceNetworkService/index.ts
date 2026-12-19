@@ -39,6 +39,7 @@ import {
   WORKSPACE_IMPORT_RPC_REGISTRATIONS,
 } from 'memeloop/device-network';
 
+import { SettingsInbox, settingsOfferMethod } from 'memeloop/mobile';
 import { useWorkspaceStore } from '../../store/workspace';
 import { mobileAgentStorage } from '../AgentStorageService';
 import { buildMobileCapabilities } from './capabilities';
@@ -46,6 +47,7 @@ import { type DeviceNetworkCloudConfig, normalizeCloudConfig } from './cloudConf
 import { createMobileCloudConnectionCoordinator } from './cloudCoordinator';
 import { cloudTrustPeerIdsToRemove, locallyPairedRecord } from './cloudTrust';
 import { MobileConversationSync } from './conversationSync';
+import { mobileProfile, profileMethod } from './deviceProfile';
 import { MobileLanDiscovery } from './lanDiscovery';
 import { createMobileModelSharing } from './modelSharing';
 import { createMobilePairingInvite, parseMobilePairingInvite } from './pairingInvites';
@@ -205,6 +207,7 @@ function createMobileCloudClient(configuration: DeviceNetworkCloudConfig): Cloud
 }
 
 export class DeviceNetworkService {
+  public readonly settingsInbox = new SettingsInbox();
   private readonly conversationSync = new MobileConversationSync(this);
 
   public setConversationSyncActive(active: boolean): void {
@@ -294,7 +297,13 @@ export class DeviceNetworkService {
       identity,
       capabilities,
       trustStore: this.trustStore,
-      rpcMethods: WORKSPACE_IMPORT_RPC_REGISTRATIONS,
+      rpcMethods: [...WORKSPACE_IMPORT_RPC_REGISTRATIONS, profileMethod, settingsOfferMethod],
+      rpcHandler: async request => {
+        if (request.method !== settingsOfferMethod.method) return mobileProfile(request);
+        const peer = this.core?.getTrustedDevice(request.remotePeerId);
+        if (request.presentedGrant || peer?.trustMode !== 'local-pairing' || peer.revokedAt !== undefined) throw new Error('device_not_trusted');
+        return this.settingsInbox.receive(request.remotePeerId, request.parameters);
+      },
       authorizer: this.authorizer,
       bootstrapMultiaddrs,
       // Native NSD/Bonjour resolves LAN WebSocket services; Node mDNS stays disabled.
@@ -639,6 +648,7 @@ export class DeviceNetworkService {
   }
 
   public async removeTrustedDevice(peerId: string): Promise<void> {
+    this.settingsInbox.replace(peerId);
     await this.setModelSharing(peerId, false);
     await this.requireCore().removeTrustedDevice(peerId);
     await SecureStore.deleteItemAsync(pairingAddressKey(peerId));
@@ -666,7 +676,7 @@ export class DeviceNetworkService {
     options: DeviceStreamOptions = {},
   ): Promise<T> {
     const core = this.requireCore();
-    assertDeviceRpcRequest(method, parameters, WORKSPACE_IMPORT_RPC_REGISTRATIONS);
+    assertDeviceRpcRequest(method, parameters, [...WORKSPACE_IMPORT_RPC_REGISTRATIONS, settingsOfferMethod]);
     const parametersRecord = parameters !== null && typeof parameters === 'object' && !Array.isArray(parameters)
       ? parameters as Record<string, unknown>
       : undefined;
@@ -679,6 +689,15 @@ export class DeviceNetworkService {
     return core.sendRpc(peerId, method, parameters, { ...options, presentedGrant });
   }
 
+  private readonly syncListeners = new Set<(result: SyncResult) => void>();
+
+  public observeSync(listener: (result: SyncResult) => void): () => void {
+    this.syncListeners.add(listener);
+    return () => {
+      this.syncListeners.delete(listener);
+    };
+  }
+
   public async syncWithDevice(peerId: string, options: DeviceSyncOptions = {}): Promise<SyncResult> {
     const core = this.requireCore();
     const presentedGrant = options.presentedGrant ?? await this.resolveOutboundGrant(peerId, {
@@ -689,7 +708,9 @@ export class DeviceNetworkService {
       protocols: ['/memeloop/sync/2.0.0'],
       rpcMethodScope: { mode: 'none' },
     });
-    return core.syncWithDevice(peerId, { ...options, presentedGrant });
+    const result = await core.syncWithDevice(peerId, { ...options, presentedGrant });
+    for (const listener of this.syncListeners) listener(result);
+    return result;
   }
 
   private createStandardCloudAdapter(): StandardDeviceCloudConnectionAdapter {
@@ -875,7 +896,7 @@ export class DeviceNetworkService {
 
   private async loadOrCreateIdentity(): Promise<void> {
     const storedJson = await SecureStore.getItemAsync(IDENTITY_KEY);
-    if (storedJson) {
+    if (storedJson !== null) {
       const stored = parseStoredIdentity(storedJson);
       if (stored) {
         const identity: RawSeedDeviceIdentity = {
@@ -892,7 +913,7 @@ export class DeviceNetworkService {
           return;
         }
       }
-      console.warn('[DeviceNetworkService] invalid stored identity; generating a replacement');
+      throw new Error('invalid_device_identity');
     }
     const identity = await this.createIdentity();
     await this.saveIdentity(identity);

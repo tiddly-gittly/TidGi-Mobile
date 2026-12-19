@@ -38,7 +38,7 @@ export async function createLocalModelBindings(settings: AISettings) {
     }));
   });
   const registry = createMobileModelRegistry(bindings, await loadCachedModelCatalog());
-  const selection = settings.defaultModel;
+  const selection = settings.defaultModel?.ownerPeerId ? undefined : settings.defaultModel;
   const selected = selection && bindings.find(binding => binding.route.providerId === selection.providerId && binding.route.modelId === selection.modelId);
   return { registry, selected };
 }

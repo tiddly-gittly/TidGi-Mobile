@@ -1,8 +1,23 @@
-import type { RemoteAgentExecutionTarget } from 'memeloop/mobile';
+import type { Device, RemoteAgentExecutionTarget } from 'memeloop/mobile';
 import React, { StrictMode, useState } from 'react';
 import type { MobileAgentStorage } from '../../../services/AgentStorageService';
 import { getMobileExecutionRuntime } from '../executionRuntime';
-import { persistMobileExecutionTarget, restoredExecutionTargetId, selectMobileExecutionTarget, useExecutionTargetSelection } from '../useExecutionTargetSelection';
+import { executionHosts, persistMobileExecutionTarget, restoredExecutionTargetId, selectMobileExecutionTarget, useExecutionTargetSelection } from '../useExecutionTargetSelection';
+
+it('shows the saved host once and keeps a discovered phone separate from paired executors', () => {
+  const phone: Device = {
+    peerId: 'phone',
+    displayName: 'Test phone',
+    platform: 'mobile',
+    trustMode: 'local-pairing',
+    reachability: { state: 'nearby', paths: ['lan'] },
+    capabilities: { agentLoop: true, hasWiki: false, imChannels: [], mcpServers: [], tools: [], wikis: [] },
+  };
+  const desktop: Device = { ...phone, peerId: 'desktop', platform: 'desktop', trusted: true };
+  expect(executionHosts([desktop, phone], 'local', 'peer:phone')).toEqual({ selected: phone, available: [desktop], showSavedHost: true });
+  expect(executionHosts([desktop], 'local', 'peer:phone')).toMatchObject({ available: [desktop], showSavedHost: true });
+  expect(executionHosts([desktop, { ...phone, trusted: true }], 'local', 'peer:phone').showSavedHost).toBe(false);
+});
 
 it('stores the host identity, not the author or relay, and maps only the matching device to local', async () => {
   const appendLocalEvent = jest.fn();

@@ -12,7 +12,7 @@ import {
   normalizeCanonicalConversationEvent,
   projectConversationMessageForList,
 } from 'memeloop';
-import { createMessageDetailTextProjection, shouldIndexMessageDetail } from 'memeloop/mobile';
+import { createMessageDetailTextProjection, eraseEventPayloadsSql, shouldIndexMessageDetail } from 'memeloop/mobile';
 import { compareMessageCursor, type ConversationMessageCursor, messageCursor } from 'memeloop/mobile';
 import { persistCausalClock, readCausalClockHighWatermarks } from './causalClock';
 import { type AgentSqlDatabase } from './storagePort';
@@ -254,6 +254,17 @@ export class MobileEventProjection {
       title: 'Mobile conversation',
     };
     const { sourceChannel, ...patchWithoutSourceChannel } = event.patch;
+    if (event.patch.lifecycle) {
+      const winner = await database.getFirstAsync<{ lifecycle: string }>(
+        `SELECT json_extract(eventJson, '$.patch.lifecycle') AS lifecycle
+         FROM conversation_events WHERE conversationId = ? AND kind = 'metadataPatch'
+           AND json_type(eventJson, '$.patch.lifecycle') = 'object'
+         ORDER BY json_extract(eventJson, '$.patch.lifecycle.state') = 'purged' DESC,
+           lamportClock DESC, originNodeId DESC, eventId DESC LIMIT 1`,
+        [event.conversationId],
+      );
+      if (winner) patchWithoutSourceChannel.lifecycle = JSON.parse(winner.lifecycle) as ConversationMeta['lifecycle'];
+    }
     if (event.patch.executionPeerId !== undefined) {
       // Match Desktop's per-field LWW order even when peers deliver older pages last.
       const winner = await database.getFirstAsync<{ executionPeerId: string }>(
@@ -292,6 +303,51 @@ export class MobileEventProjection {
     projectedMessages: readonly ChatMessage[],
     previousLast: ConversationMessageCursor | undefined,
   ): Promise<void> {
+    const row = await database.getFirstAsync<{ metadataJson: string }>(
+      `SELECT metadataJson FROM conversations WHERE conversationId = ? AND json_extract(metadataJson, '$.lifecycle.state') = 'purged'`,
+      [conversationId],
+    );
+    if (row) {
+      const { lifecycle, isUserInitiated, originClock, originNodeId, lastMessageTimestamp } = parseJson(row.metadataJson) as ConversationMeta;
+      await database.runAsync(eraseEventPayloadsSql('targetTurnId'), [conversationId]);
+      if (await database.getFirstAsync("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'conversation_inbox'")) {
+        await database.runAsync('DELETE FROM conversation_inbox WHERE targetId = ? OR (sourceId = ? AND batchId IS NULL)', [conversationId, conversationId]);
+        await database.runAsync('DELETE FROM conversation_inbox_batches WHERE conversationId = ?', [conversationId]);
+      }
+      await database.runAsync('DELETE FROM agent_run_execution_leases WHERE runId IN (SELECT runId FROM agent_runs WHERE conversationId = ?)', [conversationId]);
+      for (
+        const table of [
+          'conversation_timeline_v2_checkpoints',
+          'conversation_timeline_v2_entries',
+          'conversation_timeline_v2_states',
+          'conversation_attachment_references',
+          'message_display_details',
+          'messages',
+          'agent_goals',
+          'agent_runs',
+          'conversation_edit_drafts',
+        ]
+      ) await database.runAsync(`DELETE FROM ${table} WHERE conversationId = ?`, [conversationId]);
+      await database.runAsync('DELETE FROM conversation_edit_forks WHERE targetConversationId = ?', [conversationId]);
+      await database.runAsync('DELETE FROM agent_instances WHERE instanceId = ?', [conversationId]);
+      await database.runAsync('UPDATE conversations SET metadataJson = ? WHERE conversationId = ?', [
+        strictJson({
+          conversationId,
+          lifecycle,
+          isUserInitiated,
+          originClock,
+          originNodeId,
+          lastMessageTimestamp,
+          definitionId: 'memeloop:general-assistant',
+          title: '',
+          lastMessagePreview: '',
+          messageCount: 0,
+        }),
+        conversationId,
+      ]);
+      await this.context.bumpConversationListRevision(database);
+      return;
+    }
     const structuralChange = events.some(event => event.kind === 'tombstone');
     if (projectedMessages.length === 0 && !structuralChange) return;
     const inserted = [...projectedMessages].sort((left, right) => compareMessageCursor(messageCursor(left), messageCursor(right)));
@@ -378,6 +434,7 @@ export class MobileEventProjection {
       );
       const existing = existingRow ? parseJson(existingRow.metadataJson) as ConversationMeta : undefined;
       const metadata: ConversationMeta = {
+        ...existing,
         conversationId,
         definitionId: existing?.definitionId ?? 'memeloop:general-assistant',
         isUserInitiated: existing?.isUserInitiated ?? true,
@@ -407,6 +464,7 @@ export class MobileEventProjection {
     );
     const existing = existingRow ? parseJson(existingRow.metadataJson) as ConversationMeta : undefined;
     const metadata: ConversationMeta = {
+      ...existing,
       conversationId,
       title: existing?.title || (projection.firstUserContent ? truncateUtf16(projection.firstUserContent, 80) : '') || 'Mobile conversation',
       lastMessagePreview: projection.lastContent ? truncateUtf16(projection.lastContent, 240) : '',
@@ -446,6 +504,7 @@ export class MobileEventProjection {
     const firstUser = inserted.find(message => message.role === 'user');
     const last = inserted.at(-1)!;
     const metadata: ConversationMeta = {
+      ...existing,
       conversationId,
       title: existing?.title || (firstUser ? truncateUtf16(firstUser.content, 80) : '') || 'Mobile conversation',
       lastMessagePreview: truncateUtf16(last.content, 240),

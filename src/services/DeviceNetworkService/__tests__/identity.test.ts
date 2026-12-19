@@ -22,7 +22,14 @@ jest.mock('expo-secure-store', () => ({
   getItemAsync: (key: string) => mockGetItem(key),
   setItemAsync: (key: string, value: string) => mockSetItem(key, value),
 }));
-jest.mock('expo-crypto', () => ({ randomUUID: () => 'secure-uuid' }));
+jest.mock('expo-application', () => ({ getAndroidId: () => 'android-scoped-id' }));
+jest.mock('react-native', () => ({ Platform: { OS: 'android' } }));
+jest.mock('expo-crypto', () => ({
+  randomUUID: () => 'secure-uuid',
+  CryptoDigestAlgorithm: { SHA256: 'sha256' },
+  digestStringAsync: (algorithm: string, text: string) =>
+    Promise.resolve(jest.requireActual<typeof import('node:crypto')>('node:crypto').createHash(algorithm).update(text).digest('hex')),
+}));
 jest.mock('expo-sqlite', () => ({ openDatabaseAsync: jest.fn() }));
 jest.mock('expo-file-system', () => ({
   Directory: jest.fn(() => ({ exists: true, create: jest.fn() })),
@@ -55,6 +62,7 @@ jest.mock('@memeloop/libp2p/browser', () => {
 import { Libp2pDeviceNetworkService, type RawSeedDeviceIdentity } from '@memeloop/libp2p/browser';
 
 import { DeviceNetworkService, validateMobileIdentity } from '../index';
+import { mobileProfile, profileMethod } from '../deviceProfile';
 
 const IDENTITY_KEY = 'device_network_identity_v1';
 
@@ -104,6 +112,15 @@ describe('Mobile device identity persistence', () => {
     mockCreateIdentity.mockResolvedValue(validIdentity);
   });
 
+  it('keeps the device recognition hint stable per paired desktop and private across observers', async () => {
+    const request = { method: profileMethod.method, parameters: null, remotePeerId: 'mac' };
+    const profile = await mobileProfile(request);
+    expect(profile).toHaveProperty('app', 'TidGi');
+    expect(profile).toHaveProperty('fingerprint', expect.stringMatching(/^[a-f0-9]{64}$/));
+    await expect(mobileProfile(request)).resolves.toEqual(profile);
+    await expect(mobileProfile({ ...request, remotePeerId: 'windows' })).resolves.not.toEqual(profile);
+  });
+
   it('accepts a valid identity and rejects corrupted or mismatched key material through the shared validator', async () => {
     await expect(validateMobileIdentity(validIdentity)).resolves.toBe(true);
     await expect(validateMobileIdentity({
@@ -120,7 +137,7 @@ describe('Mobile device identity persistence', () => {
     })).resolves.toBe(false);
   });
 
-  it('atomically replaces a corrupted persisted identity before exposing it to callers', async () => {
+  it('preserves the original credentials across validation failures and retries', async () => {
     mockSecureValues.set(
       IDENTITY_KEY,
       storedIdentity({
@@ -128,25 +145,12 @@ describe('Mobile device identity persistence', () => {
         privateKeyRawSeedBase64Url: 'corrupt-seed',
       }),
     );
-    const replacement: RawSeedDeviceIdentity = {
-      ...validIdentity,
-      peerId: 'peer-replacement',
-      publicKeyMultibase: 'z-public-replacement',
-      privateKeyRawSeedBase64Url: 'seed-replacement',
-      deviceName: 'TidGi Mobile replacement',
-    };
-    mockCreateIdentity.mockResolvedValue(replacement);
-
     const service = new DeviceNetworkService();
-    const identity = await service.getLocalIdentity();
-
-    expect(identity).toEqual(replacement);
-    expect(identity.peerId).not.toBe(validIdentity.peerId);
-    expect(JSON.parse(mockSecureValues.get(IDENTITY_KEY)!)).toMatchObject({
-      peerId: identity.peerId,
-      publicKeyMultibase: identity.publicKeyMultibase,
-      encryptedPrivateKey: identity.privateKeyRawSeedBase64Url,
-    });
+    await expect(service.getLocalIdentity()).rejects.toThrow('invalid_device_identity');
+    mockSecureValues.set(IDENTITY_KEY, storedIdentity(validIdentity));
+    await expect(service.getLocalIdentity()).resolves.toMatchObject({ peerId: validIdentity.peerId });
+    expect(mockCreateIdentity).not.toHaveBeenCalled();
+    expect(mockSetItem).not.toHaveBeenCalled();
   });
 
   it('coalesces concurrent identity rebuilds into one read, derive and write', async () => {
@@ -187,13 +191,13 @@ describe('Mobile device identity persistence', () => {
     expect(retry).toEqual(await mockCreateIdentity.mock.results[1]?.value);
   });
 
-  it('starts successfully after replacing a malformed persisted identity', async () => {
+  it('keeps malformed stored data available for recovery', async () => {
     mockSecureValues.set(IDENTITY_KEY, '{');
     const service = new DeviceNetworkService();
 
-    await expect(service.start()).resolves.toBeUndefined();
-    expect(mockCoreStart).toHaveBeenCalledTimes(1);
-    await service.stop();
+    await expect(service.start()).rejects.toThrow('invalid_device_identity');
+    expect(mockSecureValues.get(IDENTITY_KEY)).toBe('{');
+    expect(mockCoreStart).not.toHaveBeenCalled();
   });
 
   it('closes failed startup transports before retrying', async () => {

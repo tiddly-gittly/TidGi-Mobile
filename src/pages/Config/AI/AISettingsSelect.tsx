@@ -8,12 +8,13 @@ export interface AISelectOption {
   label: string;
   description?: string;
 }
-export function AISettingsSelect({ label, value, options, onChange, disabled = false }: {
+export function AISettingsSelect({ label, value, options, onChange, disabled = false, compact = false }: {
   label: string;
   value?: string;
   options: AISelectOption[];
   onChange: (value: string) => void;
   disabled?: boolean;
+  compact?: boolean;
 }) {
   const { t } = useTranslation();
   const [open, setOpen] = useState(false);
@@ -24,18 +25,19 @@ export function AISettingsSelect({ label, value, options, onChange, disabled = f
     return options.filter(option => `${option.label} ${option.description ?? ''}`.toLocaleLowerCase().includes(search));
   }, [options, query]);
   return (
-    <View style={selectStyles.field}>
-      <Text variant='labelLarge'>{label}</Text>
+    <View style={compact ? selectStyles.compact : selectStyles.field}>
+      {!compact && <Text variant='labelLarge'>{label}</Text>}
       <Button
         mode='outlined'
         disabled={disabled || !options.length}
-        accessibilityLabel={label}
+        compact={compact}
+        accessibilityLabel={compact ? `${label}: ${selected?.label ?? ''}` : label}
         onPress={() => {
           setQuery('');
           setOpen(true);
         }}
       >
-        {selected?.label ?? t('AISettings.Choose')}
+        {compact ? `${label}: ${selected?.label ?? ''}` : selected?.label ?? t('AISettings.Choose')}
       </Button>
       <Portal>
         <Dialog
@@ -57,6 +59,7 @@ export function AISettingsSelect({ label, value, options, onChange, disabled = f
               ListEmptyComponent={<Text>{t('AISettings.NoMatches')}</Text>}
               renderItem={({ item }) => (
                 <List.Item
+                  disabled={disabled}
                   title={item.label}
                   description={item.description}
                   titleNumberOfLines={2}
@@ -83,4 +86,9 @@ export function AISettingsSelect({ label, value, options, onChange, disabled = f
     </View>
   );
 }
-const selectStyles = StyleSheet.create({ field: { gap: 6 }, dialog: { width: '92%', maxWidth: 640, alignSelf: 'center' }, results: { height: 320 } });
+const selectStyles = StyleSheet.create({
+  field: { gap: 6 },
+  compact: { flexShrink: 1, maxWidth: 180 },
+  dialog: { width: '92%', maxWidth: 640, alignSelf: 'center' },
+  results: { height: 320 },
+});

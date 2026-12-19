@@ -8,7 +8,7 @@ import {
   type ConversationTombstoneEvent,
   normalizeCanonicalConversationEvents,
 } from 'memeloop';
-import { type ConversationMessageCursor } from 'memeloop/mobile';
+import { type ConversationMessageCursor, erasedConversationEvent } from 'memeloop/mobile';
 import { type DurableIdFactory } from '../SecureIdService';
 import { persistCausalClock } from './causalClock';
 import { type AgentSqlDatabase } from './storagePort';
@@ -76,13 +76,25 @@ export class MobileEventMutations {
     await this.insertEventsIfAbsent(messages.map(messageToEvent));
   }
 
-  public async appendLocalEvent(draft: ConversationEventDraft): Promise<ConversationEvent> {
+  public async appendLocalEvent(draft: ConversationEventDraft, expectedIdleDefinitionId?: string): Promise<ConversationEvent> {
     const normalizedDraft = normalizeLocalEventDraft(draft);
     let persisted: ConversationEvent | undefined;
     let previousRevision = '0';
     let revision = '0';
     let appendedMessageCount = 0;
     await this.context.mutate(async database => {
+      if (expectedIdleDefinitionId !== undefined) {
+        // Check the binding and run state under the same write transaction as the metadata patch.
+        const idle = await database.getFirstAsync(
+          `SELECT conversationId FROM conversations
+           WHERE conversationId = ? AND json_extract(metadataJson, '$.definitionId') = ?
+           AND coalesce(json_extract(metadataJson, '$.executionPeerId'), ?) = ?
+           AND coalesce(json_extract(metadataJson, '$.lifecycle.state'), 'active') = 'active'
+           AND NOT EXISTS (SELECT 1 FROM agent_runs WHERE conversationId = ? AND state IN ('accepted', 'queued', 'running'))`,
+          [draft.conversationId, expectedIdleDefinitionId, draft.originNodeId, draft.originNodeId, draft.conversationId],
+        );
+        if (!idle) throw new Error('mobile_conversation_workflow_changed_or_busy');
+      }
       previousRevision = await this.context.readConversationRevision(database, normalizedDraft.conversationId);
       const previousLast = await database.getFirstAsync<CursorRow>(
         `SELECT timestamp, lamportClock, originNodeId, messageId FROM messages
@@ -208,6 +220,11 @@ export class MobileEventMutations {
           ? { dirtyConversationIds: new Set() }
           : undefined;
         const conversationIds = [...new Set(normalizedEvents.map(event => event.conversationId))];
+        const erased = new Set((await database.getAllAsync<{ conversationId: string }>(
+          `SELECT conversationId FROM conversations WHERE conversationId IN (SELECT value FROM json_each(?))
+           AND json_extract(metadataJson, '$.lifecycle.state') = 'purged'`,
+          [JSON.stringify(conversationIds)],
+        )).map(row => row.conversationId));
         for (const conversationId of conversationIds) {
           const previous = await this.context.readConversationRevision(database, conversationId);
           revisions.set(conversationId, {
@@ -226,7 +243,8 @@ export class MobileEventMutations {
         }
         const insertedByConversation = new Map<string, ConversationEvent[]>();
         const projectedByConversation = new Map<string, ChatMessage[]>();
-        for (const event of normalizedEvents) {
+        for (const source of normalizedEvents) {
+          const event = erased.has(source.conversationId) ? erasedConversationEvent(source) : source;
           if (!await this.context.insertRawEvent(database, event, true)) continue;
           const inserted = insertedByConversation.get(event.conversationId) ?? [];
           inserted.push(event);

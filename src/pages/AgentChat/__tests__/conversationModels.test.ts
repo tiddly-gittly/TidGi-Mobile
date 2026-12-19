@@ -33,6 +33,8 @@ it('distinguishes identical routes by key holder and only persists a portable se
     appendLocalEvent,
   } as unknown as MobileAgentStorage;
   expect(await defaultConversationModel(storage, 'custom', 'phone', () => Promise.resolve(settings))).toEqual(options[0].selection);
+  const sharedSettings = { ...settings, defaultModel: options[1].selection };
+  expect(await defaultConversationModel(storage, 'custom', 'phone', () => Promise.resolve(sharedSettings))).toEqual(options[1].selection);
   await saveConversationModel(storage, 'chat', 'phone', options[1].selection, 'event');
   expect(appendLocalEvent).toHaveBeenCalledWith(expect.objectContaining({
     patch: { instanceDelta: { custom: 'preserved', modelConfig: { ownerPeerId: 'desk', providerId: 'common', modelId: 'model' } } },

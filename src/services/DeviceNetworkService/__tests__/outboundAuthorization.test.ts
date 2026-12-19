@@ -33,6 +33,8 @@ jest.mock('expo-secure-store', () => ({
   },
 }));
 jest.mock('expo-crypto', () => ({ randomUUID: () => 'uuid' }));
+jest.mock('expo-application', () => ({ getAndroidId: () => 'android-scoped-id' }));
+jest.mock('react-native', () => ({ Platform: { OS: 'android' } }));
 jest.mock('../../../store/workspace', () => ({ useWorkspaceStore: { getState: () => ({ workspaces: [] }) } }));
 jest.mock('../../AgentStorageService', () => ({ mobileAgentStorage: {} }));
 jest.mock('../cloudCoordinator', () => ({
