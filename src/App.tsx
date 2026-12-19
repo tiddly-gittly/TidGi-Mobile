@@ -2,6 +2,7 @@ import { NavigationContainer } from '@react-navigation/native';
 import { createStackNavigator, type StackNavigationProp } from '@react-navigation/stack';
 import { Buffer } from 'buffer';
 import i18n from 'i18next';
+import { ScriptWorkerHost } from './services/AgentLoopService/ScriptWorkerHost';
 import { conversationIdFromUrl } from './services/ConversationEntryService/entrySelection';
 import './i18n/index';
 import Ionicons from '@expo/vector-icons/Ionicons';
@@ -123,6 +124,7 @@ export const App: React.FC = () => {
           <SafeAreaProvider>
             <AppSafeArea edges={['bottom']}>
               <StatusBar translucent={translucentStatusBar} hidden={hideStatusBar} />
+              <ScriptWorkerHost />
               <NavigationContainer
                 ref={navigationReference}
                 theme={theme.reactNavigation}

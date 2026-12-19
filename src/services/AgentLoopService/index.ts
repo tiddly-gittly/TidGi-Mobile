@@ -32,6 +32,7 @@ import {
   resolveAgentModelRoute,
   sameModelSelection,
 } from 'memeloop/mobile';
+import { createMobileScriptWorker } from './scriptWorkers';
 
 import { type MobileAgentStorage, mobileAgentStorage } from '../AgentStorageService';
 import { mobileSha256Hex } from '../MobileCryptoService';
@@ -193,6 +194,7 @@ export class MobileAgentLoopService {
       },
     });
     const context: AgentFrameworkContext = {
+      createScriptWorker: createMobileScriptWorker,
       imageTools: createAttachmentImageToolHost({
         storage: () => storage,
         localNodeId: this.localNodeId,
@@ -233,7 +235,6 @@ export class MobileAgentLoopService {
       goals: this.goals,
       storage,
       localNodeId: this.localNodeId,
-      llmProvider,
       defaultModelConfig: modelRoute ? { providerId: modelRoute.providerId, modelId: modelRoute.modelId, ownerPeerId: this.localNodeId } : workflow?.defaultModelConfig,
       resolvePeerModelRoute: workflow?.resolvePeerModelRoute,
       getWorkflowSettings: workflow?.getWorkflowSettings,
@@ -254,8 +255,6 @@ export class MobileAgentLoopService {
       modelProviderRegistry: modelProviderRegistry ?? createMobileModelRegistry(modelRoute ? [{ provider: llmProvider, route: modelRoute }] : []),
       tools: createStubToolRegistry(),
       promptPlugins: new Map(),
-      syncAdapters: [],
-      network: { start: async () => {}, stop: async () => {} },
       logger: {
         debug() {},
         info() {},
