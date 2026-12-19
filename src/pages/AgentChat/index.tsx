@@ -48,7 +48,7 @@ import { loadAISettings } from '../../services/ExternalAPIService/config';
 import { createSecureDurableId } from '../../services/SecureIdService';
 import { useConfigStore } from '../../store/config';
 import { navigationReference } from '../../utils/RootNavigation';
-import { createMobileAgentSessionClients, startMobileAgentSession } from './agentSessionClients';
+import { createMobileAgentSessionClients, type MobileAgentSessionClients, startMobileAgentSession } from './agentSessionClients';
 import {
   createMobileVisibleAttachmentLoader,
   MOBILE_COMPOSER_ATTACHMENT_MAX_BYTES,
@@ -61,6 +61,7 @@ import { ConversationHistoryDialog } from './ConversationHistoryDialog';
 import { ConversationModelPicker } from './ConversationModelPicker';
 import { defaultConversationModel } from './conversationModels';
 import { ConversationSettings } from './ConversationSettings';
+import { ConversationWorkflowSelector } from './ConversationWorkflowSelector';
 import { resolveMobileAgentErrorPresentation } from './errorPresentation';
 import { getMobileExecutionRuntime } from './executionRuntime';
 import { formatMobileTimelineTimestamp, mobileMessageRoleKey } from './localizedFormatting';
@@ -219,6 +220,7 @@ function AgentChatSession({
         sessionStartError={sessionStartError}
         setActiveExecutionTargetId={setActiveExecutionTargetId}
         timelineController={timelineController}
+        switchWorkflow={clients.switchWorkflow}
         onConversationChange={onConversationChange}
         getLoopService={getLoopService}
       />
@@ -227,6 +229,7 @@ function AgentChatSession({
 }
 
 interface AgentChatSessionViewProps extends AgentChatSessionProps {
+  switchWorkflow: MobileAgentSessionClients['switchWorkflow'];
   getLoopService: () => Promise<MobileAgentLoopService>;
   executionAdapter: MobileRemoteExecutionAdapter;
   remoteClient: (peerId: string) => AgentDeviceRpcClient;
@@ -244,6 +247,7 @@ function AgentChatSessionView({
   sessionStartError,
   setActiveExecutionTargetId,
   timelineController,
+  switchWorkflow,
   onConversationChange,
   getLoopService,
 }: AgentChatSessionViewProps) {
@@ -632,6 +636,19 @@ function AgentChatSessionView({
       />
       <NativeAgentChatView
         adapter={adapter}
+        renderComposerSelectors={({ disabled }) =>
+          isFocused && activeExecutionTargetId === LOCAL_EXECUTION_TARGET_ID && snapshot.agent?.agentDefId
+            ? (
+              <ConversationWorkflowSelector
+                key={conversationId}
+                conversationId={conversationId}
+                definitionId={snapshot.agent.agentDefId}
+                localPeerId={localPeerId}
+                disabled={disabled}
+                switchWorkflow={switchWorkflow}
+              />
+            )
+            : null}
         headerActions={
           <Menu
             visible={actionsOpen}

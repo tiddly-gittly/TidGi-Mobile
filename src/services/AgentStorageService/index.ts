@@ -470,6 +470,18 @@ export class MobileAgentStorage implements FullAgentStorage, AtomicAgentRetrySto
     return event;
   }
 
+  public async switchConversationWorkflow(conversationId: string, originNodeId: string, expectedDefinitionId: string, definitionId: string): Promise<void> {
+    if (definitionId === expectedDefinitionId) return;
+    await this.eventMutations.appendLocalEvent({
+      kind: 'metadataPatch',
+      conversationId,
+      originNodeId,
+      eventId: this.idFactory('mobile-workflow'),
+      timestamp: Date.now(),
+      patch: { definitionId },
+    }, expectedDefinitionId);
+  }
+
   public async appendLocalEventsAtomic(
     drafts: readonly ConversationEventDraft[],
   ): Promise<ConversationEvent[]> {

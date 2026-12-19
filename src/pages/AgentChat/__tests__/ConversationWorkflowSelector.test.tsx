@@ -1,0 +1,64 @@
+import React from 'react';
+import { mobileAgentStorage } from '../../../services/AgentStorageService';
+import { ConversationWorkflowSelector } from '../ConversationWorkflowSelector';
+
+jest.mock('react-native', () => ({ Alert: { alert: jest.fn() } }));
+jest.mock('react-i18next', () => ({ useTranslation: () => ({ t: (key: string) => key }) }));
+jest.mock('../../../services/AgentStorageService', () => ({ mobileAgentStorage: { listAgentDefinitions: jest.fn() } }));
+jest.mock('../../Config/AI/AISettingsSelect', () => ({ AISettingsSelect: 'Select' }));
+
+interface TestRenderer {
+  root: { findAllByType(type: string): Array<{ props: React.ComponentProps<typeof import('../../Config/AI/AISettingsSelect').AISettingsSelect> }> };
+  unmount(): void;
+}
+const { create, act } = jest.requireActual<{
+  create: (element: React.ReactElement) => TestRenderer;
+  act: (callback: () => void) => PromiseLike<void>;
+}>(require.resolve('react-test-renderer', { paths: [require.resolve('jest-expo/package.json')] }));
+
+it('hides duplicate and out-of-scope workflows and switches by script on the existing conversation', async () => {
+  (globalThis as Record<string, unknown>).IS_REACT_ACT_ENVIRONMENT = true;
+  const shared = { id: 'duplicate', name: 'Another prompt', description: 'Duplicate', scriptReference: { kind: 'builtin', id: 'builtin:agent-tool-loop/default' } };
+  const review = {
+    id: 'review',
+    name: 'Reviewer',
+    description: 'Review',
+    loopId: 'agent-agent-loop',
+    scriptReference: { kind: 'builtin', id: 'builtin:agent-agent-loop/quality-gate' },
+  };
+  const switchWorkflow = jest.fn().mockResolvedValue(undefined);
+  const render = async (profiles: unknown[]) => {
+    (mobileAgentStorage.listAgentDefinitions as jest.Mock).mockResolvedValue(profiles);
+    let view!: TestRenderer;
+    await act(() => {
+      view = create(
+        <ConversationWorkflowSelector
+          conversationId='existing'
+          localPeerId='phone'
+          definitionId='memeloop:general-assistant'
+          switchWorkflow={switchWorkflow}
+          disabled={false}
+        />,
+      );
+    });
+    return view;
+  };
+  const hidden = await render([shared, { ...review, metadata: { workspaceId: 'other' } }]);
+  expect(hidden.root.findAllByType('Select')).toHaveLength(0);
+  await act(() => {
+    hidden.unmount();
+  });
+  const visible = await render([shared, review]);
+  const { props } = visible.root.findAllByType('Select')[0];
+  expect(props).toMatchObject({ compact: true, label: 'Workflow.Label', value: shared.scriptReference.id });
+  expect(props.options).toHaveLength(2);
+  await act(() => {
+    props.onChange(review.scriptReference.id);
+    props.onChange(review.scriptReference.id);
+  });
+  expect(switchWorkflow).toHaveBeenCalledTimes(1);
+  expect(switchWorkflow).toHaveBeenCalledWith('existing', 'phone', 'memeloop:general-assistant', 'review');
+  await act(() => {
+    visible.unmount();
+  });
+});

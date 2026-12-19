@@ -20,6 +20,7 @@
     "Select": "Select"
   },
   "Workflow": {
+    "Label": "Workflow",
     "Title": "Agent workflows",
     "Description": "Choose the default send mode and when to compact conversations",
     "Builtin": "Default agent workflow",

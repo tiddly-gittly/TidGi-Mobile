@@ -76,13 +76,25 @@ export class MobileEventMutations {
     await this.insertEventsIfAbsent(messages.map(messageToEvent));
   }
 
-  public async appendLocalEvent(draft: ConversationEventDraft): Promise<ConversationEvent> {
+  public async appendLocalEvent(draft: ConversationEventDraft, expectedIdleDefinitionId?: string): Promise<ConversationEvent> {
     const normalizedDraft = normalizeLocalEventDraft(draft);
     let persisted: ConversationEvent | undefined;
     let previousRevision = '0';
     let revision = '0';
     let appendedMessageCount = 0;
     await this.context.mutate(async database => {
+      if (expectedIdleDefinitionId !== undefined) {
+        // Check the binding and run state under the same write transaction as the metadata patch.
+        const idle = await database.getFirstAsync(
+          `SELECT conversationId FROM conversations
+           WHERE conversationId = ? AND json_extract(metadataJson, '$.definitionId') = ?
+           AND coalesce(json_extract(metadataJson, '$.executionPeerId'), ?) = ?
+           AND coalesce(json_extract(metadataJson, '$.lifecycle.state'), 'active') = 'active'
+           AND NOT EXISTS (SELECT 1 FROM agent_runs WHERE conversationId = ? AND state IN ('accepted', 'queued', 'running'))`,
+          [draft.conversationId, expectedIdleDefinitionId, draft.originNodeId, draft.originNodeId, draft.conversationId],
+        );
+        if (!idle) throw new Error('mobile_conversation_workflow_changed_or_busy');
+      }
       previousRevision = await this.context.readConversationRevision(database, normalizedDraft.conversationId);
       const previousLast = await database.getFirstAsync<CursorRow>(
         `SELECT timestamp, lamportClock, originNodeId, messageId FROM messages

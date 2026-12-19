@@ -206,6 +206,39 @@ describe('MobileAgentStorage', () => {
 
   const storage = () => new MobileAgentStorage(() => Promise.resolve(database));
 
+  it('switches workflow on an idle local conversation only, preserving history and rejecting stale bindings', async () => {
+    const current = storage();
+    const source = message('original', 1);
+    const { conversationId } = source;
+    await current.insertMessagesIfAbsent([source]);
+    await current.appendLocalEvent({
+      conversationId,
+      kind: 'metadataPatch',
+      eventId: 'initial',
+      timestamp: 2,
+      originNodeId: 'phone',
+      patch: { definitionId: 'one', executionPeerId: 'phone', title: 'Keep me' },
+    });
+    await expect(current.switchConversationWorkflow(conversationId, 'other', 'one', 'two')).rejects.toThrow('changed_or_busy');
+    await current.switchConversationWorkflow(conversationId, 'phone', 'one', 'two');
+    await expect(current.switchConversationWorkflow(conversationId, 'phone', 'one', 'three')).rejects.toThrow('changed_or_busy');
+    await current.createOrGet({
+      runId: 'workflow-run',
+      conversationId,
+      definitionId: 'two',
+      turnId: 'turn-1',
+      requestPeerId: 'phone',
+      requestId: 'request-1',
+      payloadDigest: 'a'.repeat(64),
+      state: 'accepted',
+      acceptedAt: 3,
+      updatedAt: 3,
+    });
+    await expect(current.switchConversationWorkflow(conversationId, 'phone', 'two', 'three')).rejects.toThrow('changed_or_busy');
+    expect(await storage().getConversationMeta(conversationId)).toMatchObject({ definitionId: 'two', title: 'Keep me', executionPeerId: 'phone' });
+    expect(await current.getMessageById(conversationId, 'original')).toMatchObject({ content: 'original' });
+  });
+
   it('preserves the trash state on reopen and removes text even when old pages arrive again', async () => {
     const current = storage();
     const source = message('original', 1, 'private content');

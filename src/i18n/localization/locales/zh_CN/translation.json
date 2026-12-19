@@ -20,6 +20,7 @@
     "Select": "选择"
   },
   "Workflow": {
+    "Label": "工作流",
     "Title": "智能体工作流",
     "Description": "设置默认发送方式、对话压缩阈值和模型",
     "Builtin": "默认智能体工作流",
