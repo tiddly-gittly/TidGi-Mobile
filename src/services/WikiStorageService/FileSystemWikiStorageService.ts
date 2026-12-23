@@ -42,6 +42,7 @@ import { ContentTypeRegistry, getBodyFilePathFromMetaPath, parseMetadataFile, pr
 import { TiddlerRoutingService } from './TiddlerRoutingService';
 import { readTidgiConfig } from './tidgiConfigManager';
 import { IWikiServerStatusObject } from './types';
+import { wikiAccess } from './wikiAccess';
 
 /**
  * Service for reading/writing .tid/.meta files and JSON tiddler containers
@@ -67,42 +68,40 @@ export class FileSystemWikiStorageService {
    */
   readonly #titleByFilePath = new Map<string, Set<string>>();
   readonly #jsonContainerPaths = new Set<string>();
-  #fileIndexBuilt = false;
   readonly #relatedChatsByTitle = new Map<string, string[]>();
-
-  /**
-   * Promise that resolves when `buildFileIndex()` has completed.
-   * Any save/delete operations will await this before accessing the registry,
-   * ensuring the index is fully populated.
-   */
-  indexReady: Promise<void> = Promise.resolve();
-
-  #operationQueue: Promise<void> = Promise.resolve();
+  #indexedRevision?: number;
+  #retired = false;
+  readonly #access: ReturnType<typeof wikiAccess>;
 
   constructor(workspace: IWikiWorkspace) {
     this.#workspace = workspace;
+    this.#access = wikiAccess(workspace.id);
     this.#contentTypeRegistry = new ContentTypeRegistry();
     this.#routingService = new TiddlerRoutingService(this.#contentTypeRegistry);
     this.#logger = logFor(workspace.id);
   }
 
-  async #runExclusive<T>(operation: () => Promise<T>): Promise<T> {
-    const previousOperation = this.#operationQueue;
-    let releaseCurrentOperation!: () => void;
-    const currentOperation = new Promise<void>((resolve) => {
-      releaseCurrentOperation = resolve;
+  #withIndex<T>(operation: () => Promise<T>): Promise<T> {
+    // Enqueue immediately, even while indexing. A checkout ahead of this
+    // operation may invalidate an index that was ready when we were called.
+    return this.#access.runExclusive(async () => {
+      await this.#buildFileIndex();
+      return operation();
     });
-    this.#operationQueue = previousOperation.then(() => currentOperation, () => currentOperation);
-    await previousOperation.catch(() => undefined);
-    try {
-      return await operation();
-    } finally {
-      releaseCurrentOperation();
-    }
   }
 
   getWorkspace(): IWikiWorkspace {
     return this.#workspace;
+  }
+
+  /** A folder migration must not redirect queued work from the old instance. */
+  retire(): void {
+    this.#retired = true;
+    this.#clearFileIndex();
+  }
+
+  #assertActive(): void {
+    if (this.#retired) throw new Error('wiki_storage_replaced');
   }
 
   /**
@@ -121,7 +120,22 @@ export class FileSystemWikiStorageService {
 
   // ─── File Index (≈ desktop boot.files population) ──────────────────────
 
-  #isBuildingFileIndex = false;
+  /** Always join the queue, even if the previous index was ready before checkout. */
+  get indexReady(): Promise<void> {
+    return this.buildFileIndex();
+  }
+
+  get #indexCurrent(): boolean {
+    return !this.#access.pendingCheckout && this.#indexedRevision === this.#access.revision;
+  }
+
+  #clearFileIndex(): void {
+    this.#indexedRevision = undefined;
+    this.#tiddlerFilePathByTitle.clear();
+    this.#titleByFilePath.clear();
+    this.#jsonContainerPaths.clear();
+    this.#relatedChatsByTitle.clear();
+  }
 
   /**
    * Scan ALL workspace folders (main + sub-wikis) and build the title→path
@@ -130,55 +144,43 @@ export class FileSystemWikiStorageService {
    *
    * Must be called once after construction, before any save/delete.
    */
-  async buildFileIndex(): Promise<void> {
-    await this.#runExclusive(async () => {
-      if (this.#fileIndexBuilt) {
-        this.#logger.log(`buildFileIndex: index already built (${this.#tiddlerFilePathByTitle.size} entries), skipping.`);
-        return;
-      }
-      if (this.#isBuildingFileIndex) {
-        return this.indexReady;
-      }
+  buildFileIndex(): Promise<void> {
+    return this.#access.runExclusive(() => this.#buildFileIndex());
+  }
 
-      this.#isBuildingFileIndex = true;
-      try {
-        const startedAt = Date.now();
-        const workspaces = this.#getRelatedWorkspaces();
-        this.#logger.log(`buildFileIndex: scanning ${workspaces.length} workspace(s) for .tid/.meta files`);
+  /** Already on the storage queue; never enqueue recursively. */
+  async #buildFileIndex(): Promise<void> {
+    this.#assertActive();
+    if (this.#indexCurrent) return;
+    this.#clearFileIndex();
+    try {
+      const startedAt = Date.now();
+      const workspaces = this.#getRelatedWorkspaces();
+      this.#logger.log(`buildFileIndex: scanning ${workspaces.length} workspace(s) for .tid/.meta files`);
 
-        // Try native batch parsing first — a single bridge call that parses all
-        // files in parallel using Java ForkJoinPool, ~100x faster than per-file
-        // JS reads through the bridge.
-        const nativeBatchParser = Platform.OS === 'android' && typeof ExternalStorage.batchParseTidFiles === 'function'
-          ? ExternalStorage.batchParseTidFiles.bind(ExternalStorage)
-          : undefined;
+      const nativeBatchParser = Platform.OS === 'android' && typeof ExternalStorage.batchParseTidFiles === 'function'
+        ? ExternalStorage.batchParseTidFiles.bind(ExternalStorage)
+        : undefined;
 
-        for (const workspace of workspaces) {
-          const folderPath = getWikiTiddlerFolderPath(workspace);
-          const plainFolderPath = toPlainPath(folderPath);
-          this.#logger.log(`buildFileIndex: scanning ${plainFolderPath}`);
-
-          if (nativeBatchParser !== undefined) {
-            await this.#indexDirectoryNative(plainFolderPath, nativeBatchParser);
-          } else {
-            await this.#indexDirectory(folderPath);
-          }
+      for (const workspace of workspaces) {
+        const folderPath = getWikiTiddlerFolderPath(workspace);
+        const plainFolderPath = toPlainPath(folderPath);
+        this.#logger.log(`buildFileIndex: scanning ${plainFolderPath}`);
+        if (nativeBatchParser !== undefined) {
+          await this.#indexDirectoryNative(plainFolderPath, nativeBatchParser);
+        } else {
+          await this.#indexDirectory(folderPath);
         }
-
-        const elapsed = Date.now() - startedAt;
-        this.#logger.log(`buildFileIndex: completed in ${elapsed}ms. Indexed ${this.#tiddlerFilePathByTitle.size} tiddler(s)`);
-        console.log(`${new Date().toISOString()} [WikiStorageService] buildFileIndex completed in ${elapsed}ms, ${this.#tiddlerFilePathByTitle.size} tiddlers`);
-        this.#fileIndexBuilt = true;
-      } catch (error) {
-        this.#tiddlerFilePathByTitle.clear();
-        this.#titleByFilePath.clear();
-        this.#jsonContainerPaths.clear();
-        this.#relatedChatsByTitle.clear();
-        throw error;
-      } finally {
-        this.#isBuildingFileIndex = false;
       }
-    });
+      this.#assertActive();
+      const elapsed = Date.now() - startedAt;
+      this.#logger.log(`buildFileIndex: completed in ${elapsed}ms. Indexed ${this.#tiddlerFilePathByTitle.size} tiddler(s)`);
+      console.log(`${new Date().toISOString()} [WikiStorageService] buildFileIndex completed in ${elapsed}ms, ${this.#tiddlerFilePathByTitle.size} tiddlers`);
+      this.#indexedRevision = this.#access.revision;
+    } catch (error) {
+      this.#clearFileIndex();
+      throw error;
+    }
   }
 
   /**
@@ -363,7 +365,7 @@ export class FileSystemWikiStorageService {
   }
 
   getTrackedTiddlerFilePath(title: string): string | undefined {
-    return this.#tiddlerFilePathByTitle.get(title);
+    return this.#indexCurrent ? this.#tiddlerFilePathByTitle.get(title) : undefined;
   }
 
   async getRelatedWorkspacesRoutingConfig(): Promise<
@@ -412,8 +414,7 @@ export class FileSystemWikiStorageService {
    *   4. boot.files[title] = savedFileInfo → update registry
    */
   async saveTiddler(title: string, fields: ITiddlerFieldsParameter, targetWorkspaceId?: string): Promise<string> {
-    await this.indexReady;
-    return this.#runExclusive(async () => {
+    return this.#withIndex(async () => {
       try {
         const { text, title: _, ...fieldsToSave } = fields as (ITiddlerFieldsParameter & { text?: string; title: string });
 
@@ -773,8 +774,7 @@ export class FileSystemWikiStorageService {
    * silently, exactly like desktop.
    */
   async deleteTiddler(title: string, exactFilePath?: string): Promise<boolean> {
-    await this.indexReady;
-    return this.#runExclusive(async () => {
+    return this.#withIndex(async () => {
       // Resolve the file path: prefer caller-supplied path, then registry
       const registryPath = this.#tiddlerFilePathByTitle.get(title);
       const filePath = this.#resolveDeleteFilePath(title, exactFilePath, registryPath);
@@ -858,6 +858,7 @@ export class FileSystemWikiStorageService {
    *   base64 types (images, PDFs, etc.) return the base64 string matching TW.
    */
   async loadTiddlerText(title: string): Promise<string | undefined> {
+    await this.indexReady;
     const filePath = this.#tiddlerFilePathByTitle.get(title);
     if (!filePath) {
       return undefined;
@@ -949,6 +950,7 @@ export class FileSystemWikiStorageService {
    * isomorphic-git's statusMatrix (relative to workspace root).
    */
   #titlesFromFilePath(relativePath: string): string[] {
+    if (!this.#indexCurrent) return [];
     const absolutePath = `${toPlainPath(this.#workspace.wikiFolderLocation)}/${relativePath}`;
     const titles = new Set(this.#titleByFilePath.get(absolutePath));
     for (const [title, filePath] of this.#tiddlerFilePathByTitle) {
@@ -965,6 +967,7 @@ export class FileSystemWikiStorageService {
   }
 
   searchTiddlerTitles(query: string, limit = 50): string[] {
+    if (!this.#indexCurrent) return [];
     const normalized = query.trim().toLocaleLowerCase();
     return [...this.#tiddlerFilePathByTitle.keys()]
       .filter(title => !title.startsWith('$:/') && title.toLocaleLowerCase().includes(normalized))
@@ -973,12 +976,12 @@ export class FileSystemWikiStorageService {
   }
 
   getConversationBindings(conversationId: string): Array<{ title: string; isDefault: boolean }> {
+    if (!this.#indexCurrent) return [];
     return [...this.#relatedChatsByTitle].flatMap(([title, ids]) => ids.includes(conversationId) ? [{ title, isDefault: ids[0] === conversationId }] : []);
   }
 
   async updateRelatedChats(title: string, conversationId: string, action: RelatedChatAction): Promise<string[]> {
-    await this.indexReady;
-    return this.#runExclusive(async () => {
+    return this.#withIndex(async () => {
       const filePath = this.#tiddlerFilePathByTitle.get(title);
       if (!filePath) throw new Error('note_not_found');
       if (this.#jsonContainerPaths.has(toPlainPath(filePath))) {

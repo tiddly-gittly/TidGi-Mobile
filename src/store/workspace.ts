@@ -7,7 +7,7 @@ import { expoFileSystemStorage } from '../utils/expoFileSystemStorage';
 
 export interface IWikiWorkspace {
   /** Stable paired-desktop origin; independent of local display name or network address. */
-  remoteSource?: { peerId: string; workspaceId: string };
+  remoteSource?: { peerId: string; workspaceId: string; lastPullAt?: number };
   /**
    * Allow reading file attachments in the workspace.
    */
@@ -148,6 +148,7 @@ interface WikiActions {
   syncWorkspaceID: (id: string, newID: string) => boolean;
   setCustomWikiFolderPath: (path: string | null) => void;
   setDefaultWorkspace: (id: string | null) => void;
+  recordPairedPull: (id: string, source: NonNullable<IWikiWorkspace['remoteSource']>) => void;
   setServerActive: (id: string, serverIDToActive: string, isActive?: boolean) => void;
   update: (id: string, newWikiWorkspace: Partial<IWorkspace>) => void;
 }
@@ -252,6 +253,15 @@ export const useWorkspaceStore = create<WikiState & WikiActions>()(
         setDefaultWorkspace(id) {
           set((state) => {
             state.defaultWorkspaceId = id;
+          });
+        },
+        recordPairedPull(id, source) {
+          set(state => {
+            const wiki = state.workspaces.find(item => item.id === id);
+            if (!wiki || wiki.type === 'webpage' || wiki.type === 'html') return;
+            // A transfer finishing after a rebind belongs to the old source.
+            const current = wiki.remoteSource;
+            if (current?.peerId === source.peerId && current.workspaceId === source.workspaceId) current.lastPullAt = Date.now();
           });
         },
         update(id, newWikiWorkspace) {

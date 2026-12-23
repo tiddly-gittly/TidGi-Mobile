@@ -88,7 +88,7 @@ export const ServerList: React.FC<ServerListProps> = ({ onPress, onSettings, onl
     return () => {
       cancelled = true;
     };
-  }, [workspace?.id, filteredServer.map(s => s.id).join(',')]);
+  }, [workspace?.id, workspace?.type === 'html' ? undefined : workspace?.remoteSource?.lastPullAt, workspace?.syncedServers, filteredServer.map(s => s.id).join(',')]);
 
   const getLastSync = useCallback((serverId: string): number | undefined => {
     // prefer per-workspace syncedServers when a workspace is given

@@ -1,7 +1,7 @@
 import { Asset } from 'expo-asset';
 import * as FileSystemLegacy from 'expo-file-system/legacy';
 import { ExternalStorage, toPlainPath } from 'expo-tiddlywiki-filesystem-android-external-storage';
-import { Dispatch, RefObject, SetStateAction, useEffect, useRef, useState } from 'react';
+import { Dispatch, RefObject, SetStateAction, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { WebView } from 'react-native-webview';
 import expoFileSystemSyncadaptorUiAssetID from '../../../assets/plugins/syncadaptor-ui.html';
 import expoFileSystemSyncadaptorAssetID from '../../../assets/plugins/syncadaptor.html';
@@ -10,6 +10,7 @@ import { getWikiTiddlerFolderPath } from '../../constants/paths';
 import { WikiHookService } from '../../services/WikiHookService';
 import { FileSystemWikiStorageService } from '../../services/WikiStorageService/FileSystemWikiStorageService';
 import { readTidgiConfig } from '../../services/WikiStorageService/tidgiConfigManager';
+import { wikiAccess } from '../../services/WikiStorageService/wikiAccess';
 import { IWikiWorkspace, useWorkspaceStore } from '../../store/workspace';
 import { isWikiWorkspace } from '../../utils/workspaceRelations';
 import { useStreamChunksToWebView } from './useStreamChunksToWebView';
@@ -33,6 +34,9 @@ export function useTiddlyWiki(
   const [loadHtmlError, setLoadHtmlError] = useState('');
   const tiddlersStreamReference = useRef<FileSystemTiddlersReadStream | undefined>(undefined);
   const loadRunIdReference = useRef(0);
+  // An unfocused Wiki may still hold drafts or throttled saves. Only unmount
+  // releases its claim, and a checkout already in flight must finish before boot.
+  useLayoutEffect(() => wikiAccess(workspace.id).mount(), [workspace.id]);
   /**
    * Webview can't load html larger than 20M, we stream the html to webview, and set innerHTML in webview using preloadScript.
    * This need to use with `webviewSideReceiver`.
@@ -53,6 +57,7 @@ export function useTiddlyWiki(
     void (async () => {
       try {
         const { emptyHtml, expoFileSystemSyncadaptor, expoFileSystemSyncadaptorUi } = await loadBundledAssets();
+        await wikiAccess(workspace.id).pendingCheckout;
         if (loadRunId !== loadRunIdReference.current) return;
         console.log(`${timestamp()} [useTiddlyWiki] assets loaded: html=${emptyHtml.length}, syncadaptor=${expoFileSystemSyncadaptor.length}`);
         if (tiddlersStreamReference.current !== undefined) {

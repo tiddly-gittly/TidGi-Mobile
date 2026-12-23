@@ -7,6 +7,7 @@ import {
   type RawSeedDeviceIdentity,
   signDeviceBinding,
   signDeviceIdentityPayload,
+  WIKI_GIT_PROTOCOL,
 } from '@memeloop/libp2p/browser';
 import { randomUUID } from 'expo-crypto';
 import * as SecureStore from 'expo-secure-store';
@@ -660,6 +661,10 @@ export class DeviceNetworkService {
     options: DeviceStreamOptions = {},
   ): Promise<MemeLoopDuplexStream> {
     const core = this.requireCore();
+    if (protocol === WIKI_GIT_PROTOCOL) {
+      if (!locallyPairedRecord(core.getTrustedDevice(peerId))) throw new Error('wiki_git_local_pairing_required');
+      return core.openStream(peerId, protocol, { signal: options.signal });
+    }
     const presentedGrant = options.presentedGrant ?? await this.resolveOutboundGrant(peerId, {
       conversationScope: { mode: 'none' },
       definitionScope: { mode: 'none' },
