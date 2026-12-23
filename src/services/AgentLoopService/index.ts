@@ -14,6 +14,7 @@ import type {
   MemeLoopRunHandle,
   MemeLoopRuntime,
   MemeLoopRuntimeUpdate,
+  PromptNode,
   WikiTiddlerAttachment,
 } from 'memeloop/mobile';
 import {
@@ -26,6 +27,7 @@ import {
   getBuiltinLoopProfiles,
   GoalCoordinator,
   isConversationInboxDisabled,
+  LatestModelRequests,
   prepareAgentExecutionModelRequest,
   resolveAgentLoopCapabilities,
   resolveAgentModelConfig,
@@ -39,6 +41,7 @@ import { mobileSha256Hex } from '../MobileCryptoService';
 import { createSecureDurableId, type DurableIdFactory } from '../SecureIdService';
 import { initializeMobileGoalLifecycle } from './goalLifecycle';
 import { createMobileModelRegistry, type MobileModelRegistry, resolveMobileCatalogModel } from './modelRoutes';
+import { promptAtPath } from './promptSource';
 
 export interface SendMessageResult {
   messages: ChatMessage[];
@@ -143,6 +146,7 @@ export class MobileAgentLoopService {
   private readonly idFactory: DurableIdFactory;
   private readonly runtime: MemeLoopRuntime;
   private readonly frameworkContext: AgentFrameworkContext;
+  private readonly recent = new LatestModelRequests(1);
   private readonly activeRuns = new Map<string, {
     cancelError?: unknown;
     cancelPromise?: Promise<void>;
@@ -195,6 +199,7 @@ export class MobileAgentLoopService {
     });
     const context: AgentFrameworkContext = {
       createScriptWorker: createMobileScriptWorker,
+      onModelRequest: this.recent.capture,
       imageTools: createAttachmentImageToolHost({
         storage: () => storage,
         localNodeId: this.localNodeId,
@@ -330,6 +335,7 @@ export class MobileAgentLoopService {
   }
 
   private async stopConversation(id: string) {
+    this.recent.clear(id);
     await this.goals.pauseConversation(id);
     for (const active of this.activeRuns.values()) {
       if (active.conversationId === id) await this.cancelActiveRun(active);
@@ -360,7 +366,35 @@ export class MobileAgentLoopService {
   }
 
   public preparePromptPreview(conversationId: string, inputText: string | undefined, signal: AbortSignal) {
-    return prepareAgentExecutionModelRequest(this.frameworkContext, { conversationId, inputText, signal, stream: false });
+    return prepareAgentExecutionModelRequest(this.frameworkContext, { conversationId, inputText, signal, stream: true });
+  }
+
+  public getLatestModelRequest(conversationId: string) {
+    return this.isShuttingDown() ? undefined : this.recent.get(conversationId);
+  }
+
+  public async savePromptSource(conversationId: string, definitionId: string, prompts: PromptNode[], path: string[], text: string) {
+    const definition = getBuiltinLoopProfiles().find(item => item.id === definitionId) ?? await this.storage.getAgentDefinition(definitionId);
+    const meta = await this.storage.getConversationMeta(conversationId);
+    if (!definition || meta?.definitionId !== definitionId || (meta.lifecycle && meta.lifecycle.state !== 'active') || this.isShuttingDown()) {
+      throw new Error('conversation_definition_changed');
+    }
+    const config = meta.instanceDelta?.agentFrameworkConfig;
+    if (config !== undefined && (!config || typeof config !== 'object' || Array.isArray(config))) throw new Error('invalid_prompt_config');
+    const current = config && 'prompts' in config ? config.prompts : definition.agentFrameworkConfig?.prompts;
+    if (JSON.stringify(current) !== JSON.stringify(prompts)) throw new Error('prompt_source_changed');
+    const updated = structuredClone(prompts);
+    const node = promptAtPath(updated, path);
+    if (!node) throw new Error('prompt_source_not_found');
+    node.text = text;
+    await this.storage.appendLocalEvent({
+      kind: 'metadataPatch',
+      conversationId,
+      eventId: this.idFactory('prompt-source'),
+      originNodeId: this.localNodeId,
+      timestamp: Date.now(),
+      patch: { instanceDelta: { ...meta.instanceDelta, agentFrameworkConfig: { ...config, prompts: updated } } },
+    });
   }
 
   public async getConversationModelParameters(conversationId: string): Promise<ConversationModelParameters> {
@@ -832,6 +866,7 @@ export class MobileAgentLoopService {
     this.unsubscribeInactive();
     this.inbox.dispose();
     await this.runtime.dispose();
+    this.recent.clear();
     for (const unsubscribe of this.progressSubscriptions.values()) unsubscribe();
     this.progressSubscriptions.clear();
     this.onMessageCallbacks.clear();

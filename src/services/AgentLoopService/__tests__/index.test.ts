@@ -62,6 +62,7 @@ jest.mock('react-native', () => ({
   AppState: { currentState: 'active', addEventListener: () => ({ remove: jest.fn() }) },
 }));
 jest.mock('memeloop/mobile', () => ({
+  LatestModelRequests: jest.requireActual<typeof import('memeloop/mobile')>('memeloop/mobile').LatestModelRequests,
   createAttachmentImageToolHost: () => ({ canGenerateImage: () => false, updateAvatar: jest.fn() }),
   createConversationInboxCoordinator: () => ({
     deliverMention: jest.fn().mockResolvedValue(undefined),

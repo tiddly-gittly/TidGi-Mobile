@@ -261,7 +261,7 @@ function AgentChatSessionView({
   const [modelPickerOpen, setModelPickerOpen] = useState(false);
   const [actionsOpen, setActionsOpen] = useState(false);
   const [bindingOpen, setBindingOpen] = useState(false);
-  const [settingsMode, setSettingsMode] = useState<'prompt' | 'parameters'>();
+  const [settings, setSettings] = useState<{ mode: 'prompt' | 'parameters'; draft?: string }>();
   const [openingMain, setOpeningMain] = useState(false);
   const [mainConversationError, setMainConversationError] = useState<Error>();
   const hosts = useMemo(() => executionHosts(devices, localPeerId, activeExecutionTargetId), [devices, localPeerId, activeExecutionTargetId]);
@@ -612,16 +612,17 @@ function AgentChatSessionView({
           }}
         />
       )}
-      {settingsMode && (
+      {settings && (
         <ConversationSettings
           key={activeExecutionTargetId}
           localPeerId={localPeerId}
           conversationId={conversationId}
           client={settingsClient}
           getLoopService={getLoopService}
-          mode={settingsMode}
+          mode={settings.mode}
+          draft={settings.draft}
           onClose={() => {
-            setSettingsMode(undefined);
+            setSettings(undefined);
           }}
         />
       )}
@@ -649,7 +650,7 @@ function AgentChatSessionView({
               />
             )
             : null}
-        headerActions={
+        headerActions={({ draftText }) => (
           <Menu
             visible={actionsOpen}
             onDismiss={() => {
@@ -730,7 +731,7 @@ function AgentChatSessionView({
               title={t('AgentChat.ModelParameters')}
               onPress={() => {
                 setActionsOpen(false);
-                setSettingsMode('parameters');
+                setSettings({ mode: 'parameters' });
               }}
             />
             <Menu.Item
@@ -738,7 +739,7 @@ function AgentChatSessionView({
               title={t('AgentChat.Prompt')}
               onPress={() => {
                 setActionsOpen(false);
-                setSettingsMode('prompt');
+                setSettings({ mode: 'prompt', draft: draftText.trim() ? draftText : undefined });
               }}
             />
             <Menu.Item
@@ -750,7 +751,7 @@ function AgentChatSessionView({
               }}
             />
           </Menu>
-        }
+        )}
         placeholder={t('AgentChat.Placeholder')}
         emptyMessage={t('AgentChat.Empty')}
         loadingMessage={t('AgentChat.Loading')}

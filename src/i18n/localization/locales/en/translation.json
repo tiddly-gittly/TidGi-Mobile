@@ -1071,6 +1071,13 @@
       "Later": "Next",
       "Empty": "No messages",
       "EditSource": "Edit source",
+      "EditScope": "Changes apply only to this conversation, not to the template or the last request.",
+      "SaveFailed": "Could not save. Reopen the preview to check whether the instructions changed.",
+      "Next": "Next request",
+      "NextDescription": "This preview uses the current conversation history. If the context is compacted when you send, the actual request may differ.",
+      "Latest": "Last request",
+      "NoRemoteLatest": "The selected execution device has no last request for this conversation.",
+      "NoLatest": "No last request for this conversation on this device. Only the most recent request is kept, until restart.",
       "Sources": {
         "prompt": "Instructions",
         "system": "System",

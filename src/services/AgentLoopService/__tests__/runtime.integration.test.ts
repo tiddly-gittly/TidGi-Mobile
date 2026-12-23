@@ -672,8 +672,18 @@ describe('Mobile real MemeLoop runtime without WebCrypto', () => {
         });
         expect((await service.getConversationModelParameters(conversationId)).selection).toMatchObject({ providerId: route.providerId, modelId: route.modelId });
         const preview = await service.preparePromptPreview(conversationId, 'preview', new AbortController().signal);
+        expect(preview.prepared.request.stream).toBe(true);
         expect(preview.prepared.request).toMatchObject({ providerId: route.providerId, logicalModelId: route.modelId, wireModelId: route.wireModelId, apiMode: route.apiMode });
+        expect(service.getLatestModelRequest(conversationId)).toBeUndefined();
         expect(await service.sendMessage(conversationId, 'continue existing work')).toMatchObject({ state: 'completed' });
+        const latest = service.getLatestModelRequest(conversationId);
+        expect(latest?.request.stream).toBe(preview.prepared.request.stream);
+        expect(latest?.request.messages).toEqual(requests.at(-1)?.request.messages);
+        expect(latest?.provenance).toHaveLength(latest!.request.messages.length);
+        expect(latest?.request).not.toHaveProperty('signal');
+        if (index > 0) expect(service.getLatestModelRequest(`persisted-route-${index - 1}`)).toBeUndefined();
+        await service.preparePromptPreview(conversationId, 'not sent', new AbortController().signal);
+        expect(service.getLatestModelRequest(conversationId)).toBe(latest);
         expect(requests.at(-1)).toMatchObject({
           adapter: route.wireModelId,
           request: {
@@ -688,6 +698,7 @@ describe('Mobile real MemeLoop runtime without WebCrypto', () => {
     } finally {
       await service.shutdown();
     }
+    expect(service.getLatestModelRequest(`persisted-route-${bindings.length - 1}`)).toBeUndefined();
   });
 
   it('uses canonical conversation model and framework overrides in preview and actual execution', async () => {
@@ -747,6 +758,19 @@ describe('Mobile real MemeLoop runtime without WebCrypto', () => {
         expect(requests.at(-1)).toMatchObject({ ...parameters, wireModelId: 'wire-test' });
         expect(JSON.stringify(requests.at(-1)?.messages)).toContain(`INSTANCE MARKER ${temperature}`);
       }
+      const id = 'override-conversation';
+      const sent = service.getLatestModelRequest(id);
+      const before = await storage.getConversationMeta(id);
+      const { definitionId, definition } = await service.preparePromptPreview(id, undefined, new AbortController().signal);
+      const prompts = definition.agentFrameworkConfig!.prompts;
+      const path = ['prompts', prompts[0].id];
+      await service.savePromptSource(id, definitionId, prompts, path, 'new local source');
+      await expect(service.savePromptSource(id, definitionId, prompts, path, 'stale')).rejects.toThrow('prompt_source_changed');
+      expect(await storage.getConversationMeta(id)).toMatchObject({
+        instanceDelta: { modelConfig: before?.instanceDelta?.modelConfig, agentFrameworkConfig: { prompts: [{ text: 'new local source' }], plugins: [] } },
+      });
+      expect(service.getLatestModelRequest(id)).toBe(sent);
+      expect(requests).toHaveLength(2);
     } finally {
       await service.shutdown();
     }
