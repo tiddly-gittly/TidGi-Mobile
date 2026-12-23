@@ -28,7 +28,6 @@ import {
   GoalCoordinator,
   isConversationInboxDisabled,
   LatestModelRequests,
-  prepareAgentExecutionModelRequest,
   resolveAgentLoopCapabilities,
   resolveAgentModelConfig,
   resolveAgentModelRoute,
@@ -366,7 +365,7 @@ export class MobileAgentLoopService {
   }
 
   public preparePromptPreview(conversationId: string, inputText: string | undefined, signal: AbortSignal) {
-    return prepareAgentExecutionModelRequest(this.frameworkContext, { conversationId, inputText, signal, stream: true });
+    return this.runtime.preparePromptPreview({ conversationId, inputText, signal });
   }
 
   public getLatestModelRequest(conversationId: string) {

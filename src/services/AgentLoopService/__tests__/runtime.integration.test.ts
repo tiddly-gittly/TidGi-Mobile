@@ -671,13 +671,15 @@ describe('Mobile real MemeLoop runtime without WebCrypto', () => {
           patch: { definitionId: 'memeloop:general-assistant', isUserInitiated: true, ...(index === 0 ? {} : { instanceDelta: { modelConfig: selection } }) },
         });
         expect((await service.getConversationModelParameters(conversationId)).selection).toMatchObject({ providerId: route.providerId, modelId: route.modelId });
-        const preview = await service.preparePromptPreview(conversationId, 'preview', new AbortController().signal);
+        const inputText = 'continue existing work';
+        const preview = await service.preparePromptPreview(conversationId, inputText, new AbortController().signal);
         expect(preview.prepared.request.stream).toBe(true);
         expect(preview.prepared.request).toMatchObject({ providerId: route.providerId, logicalModelId: route.modelId, wireModelId: route.wireModelId, apiMode: route.apiMode });
         expect(service.getLatestModelRequest(conversationId)).toBeUndefined();
-        expect(await service.sendMessage(conversationId, 'continue existing work')).toMatchObject({ state: 'completed' });
+        expect(await service.sendMessage(conversationId, inputText)).toMatchObject({ state: 'completed' });
         const latest = service.getLatestModelRequest(conversationId);
-        expect(latest?.request.stream).toBe(preview.prepared.request.stream);
+        const { signal: _signal, ...projected } = preview.prepared.request;
+        expect(latest?.request).toEqual(projected);
         expect(latest?.request.messages).toEqual(requests.at(-1)?.request.messages);
         expect(latest?.provenance).toHaveLength(latest!.request.messages.length);
         expect(latest?.request).not.toHaveProperty('signal');
