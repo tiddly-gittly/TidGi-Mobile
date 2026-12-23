@@ -143,8 +143,8 @@ importers:
         specifier: ~14.0.9
         version: 14.0.9(expo@54.0.33(@babel/core@7.26.8(supports-color@8.1.1))(react-native-webview@13.15.0(react-native@0.81.5(@babel/core@7.26.8(supports-color@8.1.1))(@types/react@19.1.17)(react@19.1.0)(supports-color@8.1.1))(react@19.1.0))(react-native@0.81.5(@babel/core@7.26.8(supports-color@8.1.1))(@types/react@19.1.17)(react@19.1.0)(supports-color@8.1.1))(react@19.1.0)(supports-color@8.1.1))(react-native@0.81.5(@babel/core@7.26.8(supports-color@8.1.1))(@types/react@19.1.17)(react@19.1.0)(supports-color@8.1.1))
       expo-tiddlywiki-filesystem-android-external-storage:
-        specifier: 2.12.4
-        version: 2.12.4(expo@54.0.33(@babel/core@7.26.8(supports-color@8.1.1))(react-native-webview@13.15.0(react-native@0.81.5(@babel/core@7.26.8(supports-color@8.1.1))(@types/react@19.1.17)(react@19.1.0)(supports-color@8.1.1))(react@19.1.0))(react-native@0.81.5(@babel/core@7.26.8(supports-color@8.1.1))(@types/react@19.1.17)(react@19.1.0)(supports-color@8.1.1))(react@19.1.0)(supports-color@8.1.1))(react-native@0.81.5(@babel/core@7.26.8(supports-color@8.1.1))(@types/react@19.1.17)(react@19.1.0)(supports-color@8.1.1))(react@19.1.0)(supports-color@8.1.1)
+        specifier: 2.13.0
+        version: 2.13.0(expo@54.0.33(@babel/core@7.26.8(supports-color@8.1.1))(react-native-webview@13.15.0(react-native@0.81.5(@babel/core@7.26.8(supports-color@8.1.1))(@types/react@19.1.17)(react@19.1.0)(supports-color@8.1.1))(react@19.1.0))(react-native@0.81.5(@babel/core@7.26.8(supports-color@8.1.1))(@types/react@19.1.17)(react@19.1.0)(supports-color@8.1.1))(react@19.1.0)(supports-color@8.1.1))(react-native@0.81.5(@babel/core@7.26.8(supports-color@8.1.1))(@types/react@19.1.17)(react@19.1.0)(supports-color@8.1.1))(react@19.1.0)(supports-color@8.1.1)
       exponential-backoff:
         specifier: ^3.1.2
         version: 3.1.2
@@ -5950,8 +5950,8 @@ packages:
       expo: '*'
       react-native: '*'
 
-  expo-tiddlywiki-filesystem-android-external-storage@2.12.4:
-    resolution: {integrity: sha512-/K+F0JoGq7SIzoI/6N3yylbMzSqNt4eg3TswWvi7vkZBrLtl1qLxyvM2eo/7omvGk/WnYNDQxVj27tEJ1C+dSg==}
+  expo-tiddlywiki-filesystem-android-external-storage@2.13.0:
+    resolution: {integrity: sha512-aad0lbMpZA7at8+4k/09JMgtvk/FioVFtn2WOUymxzia/YaiYoddDMtk+b2HrilyIo72oYmGTemLz2e6LPluXA==}
     peerDependencies:
       expo: '*'
       react: '*'
@@ -16606,7 +16606,7 @@ snapshots:
       react-native: 0.81.5(@babel/core@7.26.8(supports-color@8.1.1))(@types/react@19.1.17)(react@19.1.0)(supports-color@8.1.1)
       unimodules-app-loader: 6.0.8
 
-  expo-tiddlywiki-filesystem-android-external-storage@2.12.4(expo@54.0.33(@babel/core@7.26.8(supports-color@8.1.1))(react-native-webview@13.15.0(react-native@0.81.5(@babel/core@7.26.8(supports-color@8.1.1))(@types/react@19.1.17)(react@19.1.0)(supports-color@8.1.1))(react@19.1.0))(react-native@0.81.5(@babel/core@7.26.8(supports-color@8.1.1))(@types/react@19.1.17)(react@19.1.0)(supports-color@8.1.1))(react@19.1.0)(supports-color@8.1.1))(react-native@0.81.5(@babel/core@7.26.8(supports-color@8.1.1))(@types/react@19.1.17)(react@19.1.0)(supports-color@8.1.1))(react@19.1.0)(supports-color@8.1.1):
+  expo-tiddlywiki-filesystem-android-external-storage@2.13.0(expo@54.0.33(@babel/core@7.26.8(supports-color@8.1.1))(react-native-webview@13.15.0(react-native@0.81.5(@babel/core@7.26.8(supports-color@8.1.1))(@types/react@19.1.17)(react@19.1.0)(supports-color@8.1.1))(react@19.1.0))(react-native@0.81.5(@babel/core@7.26.8(supports-color@8.1.1))(@types/react@19.1.17)(react@19.1.0)(supports-color@8.1.1))(react@19.1.0)(supports-color@8.1.1))(react-native@0.81.5(@babel/core@7.26.8(supports-color@8.1.1))(@types/react@19.1.17)(react@19.1.0)(supports-color@8.1.1))(react@19.1.0)(supports-color@8.1.1):
     dependencies:
       '@expo/config-plugins': 54.0.4(supports-color@8.1.1)
       expo: 54.0.33(@babel/core@7.26.8(supports-color@8.1.1))(react-native-webview@13.15.0(react-native@0.81.5(@babel/core@7.26.8(supports-color@8.1.1))(@types/react@19.1.17)(react@19.1.0)(supports-color@8.1.1))(react@19.1.0))(react-native@0.81.5(@babel/core@7.26.8(supports-color@8.1.1))(@types/react@19.1.17)(react@19.1.0)(supports-color@8.1.1))(react@19.1.0)(supports-color@8.1.1)
