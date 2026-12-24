@@ -1,7 +1,6 @@
-import { type AgentDeviceRpcClient, defaultWorkflowCapabilities, getBuiltinLoopProfiles, sharedWorkflowId } from 'memeloop/mobile';
+import { type AgentDeviceRpcClient, getBuiltinLoopProfiles } from 'memeloop/mobile';
 import type { MobileAgentLoopService } from '../../services/AgentLoopService';
 import { isPersonaTool, mobileInstanceDelta, resolveMobilePersona } from '../../services/AgentLoopService/persona';
-import { workflowKey } from '../../services/AgentLoopService/workflows';
 import type { MobileAgentStorage } from '../../services/AgentStorageService';
 
 export async function readConversationOptions(
@@ -9,30 +8,26 @@ export async function readConversationOptions(
   conversationId: string,
   signal: AbortSignal,
   getLoopService: () => Promise<Pick<MobileAgentLoopService, 'getConversationToolGroups'>>,
-  client?: Pick<AgentDeviceRpcClient, 'getDefinitions'>,
+  client?: Pick<AgentDeviceRpcClient, 'getConversationToolGroups'>,
 ) {
   const meta = await storage.getConversationMeta(conversationId, { signal });
   if (!meta) throw new Error('mobile_conversation_not_found');
   const { definitionId, title } = meta;
   const config = mobileInstanceDelta(meta.instanceDelta).agentFrameworkConfig;
-  const disabledTools = config?.disabledTools ?? [];
+  const disabledTools = meta.disabledTools ?? config?.disabledTools ?? [];
   // Renaming must also work offline, without a model or an available execution host.
-  const profile = client
-    ? await client.getDefinitions({}, { signal }).then(result => result.definitions.find(item => item.id === definitionId)).catch(() => undefined)
-    : getBuiltinLoopProfiles().find(item => item.id === definitionId) ?? await storage.getAgentDefinition(definitionId);
-  // The remote inspection RPC doesn't report host tools. Only use known shared defaults there.
-  const shared = profile && workflowKey(profile) === sharedWorkflowId;
+  const profile = client ? undefined : getBuiltinLoopProfiles().find(item => item.id === definitionId) ?? await storage.getAgentDefinition(definitionId);
   signal.throwIfAborted();
   const groups = client
-    ? shared ? defaultWorkflowCapabilities.defaultTools : []
+    ? await client.getConversationToolGroups({ conversationId }, { signal }).then(result => result.groups).catch(() => [])
     : await getLoopService().then(service => service.getConversationToolGroups(conversationId)).catch(() => []);
   signal.throwIfAborted();
   const tools = new Set([
-    ...groups ?? [],
+    ...groups,
     ...profile?.tools ?? [],
     ...profile?.agentTools?.map(tool => tool.toolId) ?? [],
-    ...(config?.plugins ?? profile?.agentFrameworkConfig?.plugins ?? []).map(plugin => plugin.toolId),
-    ...disabledTools,
+    ...(client ? [] : config?.plugins ?? profile?.agentFrameworkConfig?.plugins ?? []).map(plugin => plugin.toolId),
+    ...(client ? [] : disabledTools),
   ].filter(isPersonaTool));
   if (profile) {
     for (const id of resolveMobilePersona(profile).agentFrameworkConfig?.disabledTools ?? []) tools.delete(id);
@@ -50,8 +45,8 @@ export async function saveConversationOptions(storage: MobileAgentStorage, optio
   if (!rename && !changeTools) return;
   const meta = await storage.getConversationMeta(conversationId);
   if (!meta || meta.definitionId !== definitionId || (meta.lifecycle && meta.lifecycle.state !== 'active')) throw new Error('conversation_definition_changed');
-  const config = mobileInstanceDelta(meta.instanceDelta).agentFrameworkConfig;
-  if ((rename && meta.title !== initial.title) || (changeTools && JSON.stringify(config?.disabledTools ?? []) !== JSON.stringify(initial.disabledTools))) {
+  const current = meta.disabledTools ?? mobileInstanceDelta(meta.instanceDelta).agentFrameworkConfig?.disabledTools ?? [];
+  if ((rename && meta.title !== initial.title) || (changeTools && JSON.stringify(current) !== JSON.stringify(initial.disabledTools))) {
     throw new Error('conversation_settings_changed');
   }
   await storage.appendLocalEvent({
@@ -62,7 +57,7 @@ export async function saveConversationOptions(storage: MobileAgentStorage, optio
     timestamp: Date.now(),
     patch: {
       ...(rename && { title }),
-      ...(changeTools && { instanceDelta: mobileInstanceDelta(meta.instanceDelta, disabledTools) }),
+      ...(changeTools && { disabledTools }),
     },
   });
 }

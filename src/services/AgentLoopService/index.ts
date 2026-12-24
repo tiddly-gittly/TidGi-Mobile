@@ -282,7 +282,10 @@ export class MobileAgentLoopService {
         const modelConfig = delta?.modelConfig ?? definition.modelConfig ?? context.defaultModelConfig;
         if (modelConfig !== undefined) assertAgentModelConfig(modelConfig);
         return {
-          ...resolveMobilePersona(definition, delta, scriptWorker.available() ? [] : ['runToolScript']),
+          ...resolveMobilePersona(definition, delta, {
+            disabledTools: metadata?.disabledTools,
+            unavailableTools: scriptWorker.available() ? [] : ['runToolScript'],
+          }),
           ...(modelConfig ? { modelConfig } : {}),
         };
       },

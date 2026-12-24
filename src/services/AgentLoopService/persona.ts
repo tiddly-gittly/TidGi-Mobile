@@ -50,10 +50,10 @@ function frameworkOverrides(value: unknown, selection?: string[]): FrameworkOver
 }
 
 /** Upgrade only the next local edit. Never rewrite synchronized event payloads in place. */
-export function mobileInstanceDelta(delta: Record<string, unknown> = {}, selection?: string[]) {
+export function mobileInstanceDelta(delta: Record<string, unknown> = {}) {
   const { agentFrameworkID, agentFrameworkConfig, ...rest } = delta;
   const loopId = legacyLoopId(agentFrameworkID);
-  const config = frameworkOverrides(agentFrameworkConfig, selection);
+  const config = frameworkOverrides(agentFrameworkConfig);
   return {
     ...rest,
     ...(rest.loopId === undefined && loopId && { loopId }),
@@ -61,12 +61,16 @@ export function mobileInstanceDelta(delta: Record<string, unknown> = {}, selecti
   };
 }
 
-export function resolveMobilePersona(profile: LoopProfile & { agentFrameworkID?: unknown }, delta?: Record<string, unknown>, unavailableTools: readonly string[] = []) {
+export function resolveMobilePersona(
+  profile: LoopProfile & { agentFrameworkID?: unknown },
+  delta?: Record<string, unknown>,
+  options: { disabledTools?: string[]; unavailableTools?: readonly string[] } = {},
+) {
   const { agentFrameworkID, agentFrameworkConfig, ...persona } = profile;
   const loopId = profile.loopId ?? legacyLoopId(agentFrameworkID);
   const base = frameworkOverrides(agentFrameworkConfig);
-  const overrides = frameworkOverrides(delta?.agentFrameworkConfig);
-  const disabled = new Set([...base?.disabledTools ?? [], ...overrides?.disabledTools ?? [], ...unavailableTools]);
+  const overrides = frameworkOverrides(delta?.agentFrameworkConfig, options.disabledTools);
+  const disabled = new Set([...base?.disabledTools ?? [], ...overrides?.disabledTools ?? [], ...options.unavailableTools ?? []]);
   for (const plugin of profile.plugins ?? []) {
     const id = legacyToolIds.get(plugin.id);
     if (id && plugin.enabled === false) disabled.add(id);

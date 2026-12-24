@@ -7,7 +7,7 @@ import { MobileConversationInboxStore } from './conversationInboxStore';
 import { MobileConversationObservers } from './conversationObservers';
 import { MobileConversationQueries } from './conversationQueries';
 import { MobileEventMutations } from './eventMutations';
-import { metadataTextWinner, MobileEventProjection } from './eventProjection';
+import { metadataFieldWinner, MobileEventProjection } from './eventProjection';
 import { MobileEventQueries } from './eventQueries';
 import { initializeAgentDatabase } from './initializeDatabase';
 import { MobileMessageDetails } from './messageDetails';
@@ -485,11 +485,11 @@ export class MobileAgentStorage implements FullAgentStorage, AtomicAgentRetrySto
         throw new Error('Conversation is unavailable for naming');
       }
       const config = meta.instanceDelta?.agentFrameworkConfig as { disabledTools?: string[] } | undefined;
-      if (config?.disabledTools?.includes('updateConversationIdentity')) throw new Error('updateConversationIdentity is disabled');
+      if ((meta.disabledTools ?? config?.disabledTools)?.includes('updateConversationIdentity')) throw new Error('updateConversationIdentity is disabled');
       for (const field of ['title', 'shortName'] as const) {
         const value = input[field];
         if (value === undefined) continue;
-        const winner = await metadataTextWinner(database, conversationId, field);
+        const winner = await metadataFieldWinner(database, conversationId, field);
         const replaceable = winner
           ? winner.eventId === `metadata:create:${conversationId}` || winner.eventId.startsWith(`${identityToolNamespace}:`)
           : field === 'shortName';

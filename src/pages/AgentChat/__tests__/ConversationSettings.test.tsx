@@ -1,5 +1,5 @@
 import type { AgentDeviceRpcClient } from 'memeloop/mobile';
-import { PromptPreviewAuditSessionStore } from 'memeloop/mobile';
+import { AGENT_DEVICE_RPC_METHODS, createAgentDeviceRpcClient, PromptPreviewAuditSessionStore } from 'memeloop/mobile';
 import React from 'react';
 import { getActiveMobileAgentLoopService, type MobileAgentLoopService } from '../../../services/AgentLoopService';
 import { mobileAgentStorage } from '../../../services/AgentStorageService';
@@ -122,6 +122,41 @@ it('combines host and MJS tools without a persona allowlist or a model request',
   expect(getConversationToolGroups).toHaveBeenCalledWith('conversation');
 });
 
+it('requests only the remote conversation tool groups and saves a standalone opt-out without disclosing local settings', async () => {
+  const requests: Array<{ method: string; parameters: unknown }> = [];
+  const client = createAgentDeviceRpcClient({
+    peerId: 'desktop',
+    createRequestId: () => 'rpc-id',
+    sendRpc: (_peer, method, parameters) => {
+      requests.push({ method, parameters });
+      return Promise.resolve({ groups: ['desktopSearch', 'updateConversationIdentity'] });
+    },
+  });
+  (mobileAgentStorage.getConversationMeta as jest.Mock).mockResolvedValue({
+    title: 'Notes',
+    definitionId: 'custom',
+    disabledTools: [],
+    instanceDelta: { agentFrameworkConfig: { plugins: [{ toolId: 'phoneOnly' }], disabledTools: ['desktopSearch'] } },
+  });
+  const getLoopService = jest.fn();
+  const appendLocalEvent = jest.spyOn(mobileAgentStorage, 'appendLocalEvent');
+  await flush(() => {
+    view = create(
+      <ConversationSettings mode='conversation' localPeerId='phone' conversationId='conversation' client={client} getLoopService={getLoopService} onClose={jest.fn()} />,
+    );
+  });
+  expect(requests).toEqual([{ method: AGENT_DEVICE_RPC_METHODS.getConversationToolGroups, parameters: { conversationId: 'conversation' } }]);
+  expect(getLoopService).not.toHaveBeenCalled();
+  const boxes = view.root.findAllByType('Checkbox');
+  expect(boxes.map(box => box.props.label)).toEqual(['desktopSearch', 'updateConversationIdentity']);
+  expect(boxes[0].props.status).toBe('checked');
+  await flush(() => {
+    boxes[0].props.onPress();
+  });
+  await press('conversation-settings-save');
+  expect(appendLocalEvent).toHaveBeenCalledWith(expect.objectContaining({ patch: { disabledTools: ['desktopSearch'] } }));
+});
+
 it('renames manually and re-enables a legacy tool without losing its settings or more recent model edits', async () => {
   const plugin = { id: 'fullReplacement', toolId: 'conversation_send', parameters: { scope: 'local' } };
   const meta = {
@@ -155,7 +190,7 @@ it('renames manually and re-enables a legacy tool without losing its settings or
   expect(appendLocalEvent).toHaveBeenCalledWith(expect.objectContaining({
     conversationId: 'conversation',
     originNodeId: 'phone',
-    patch: { title: 'Notes', instanceDelta: { modelConfig, agentFrameworkConfig: { plugins: [plugin], disabledTools: [] } } },
+    patch: { title: 'Notes', disabledTools: [] },
   }));
   expect(onClose).toHaveBeenCalled();
   expect(getLoopService).toHaveBeenCalledTimes(1);

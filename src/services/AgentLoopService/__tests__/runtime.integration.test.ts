@@ -947,11 +947,10 @@ describe('Mobile real MemeLoop runtime without WebCrypto', () => {
       const disabledTools = [...options.disabledTools, 'updateAvatar'];
       await saveConversationOptions(storage, { ...options, title: ' Manual ', disabledTools }, 'phone', 'edit');
       const meta = await storage.getConversationMeta(conversationId);
-      expect(meta?.instanceDelta).toEqual({
-        loopId: 'agent-tool-loop',
-        agentFrameworkConfig: { workflowInputs: { scope: 'test' }, plugins: [], disabledTools },
-      });
+      expect(meta?.disabledTools).toEqual(disabledTools);
+      expect(meta?.instanceDelta?.agentFrameworkConfig).not.toHaveProperty('disabledTools');
       const preview = await service.preparePromptPreview(conversationId, 'test', signal);
+      expect(preview.definition.agentFrameworkConfig).toMatchObject({ workflowInputs: { scope: 'test' }, disabledTools });
       expect(preview.definition.agentFrameworkConfig?.prompts).toMatchObject([{ text: 'Keep this prompt' }]);
       expect(preview.definition.agentFrameworkConfig?.plugins).not.toContainEqual(expect.objectContaining({ toolId: 'fullReplacement' }));
       expect(preview.definition).not.toHaveProperty('agentFrameworkID');
@@ -990,6 +989,10 @@ describe('Mobile real MemeLoop runtime without WebCrypto', () => {
       expect(names(native.prepared.request)).not.toContain('runToolScript');
       expect(names(native.prepared.request)).not.toContain('updateConversationIdentity');
       expect(names(native.prepared.request)).toEqual(expect.arrayContaining(disabledTools));
+      await storage.appendLocalEvent({ kind: 'metadataPatch', conversationId, originNodeId: 'desktop', timestamp: 2, eventId: 'remote-clear', patch: { disabledTools: [] } });
+      const cleared = await service.preparePromptPreview(conversationId, 'test', signal);
+      expect(names(cleared.prepared.request)).toEqual(['runToolScript']);
+      expect(cleared.definition.agentFrameworkConfig?.disabledTools).toEqual([]);
     } finally {
       scriptWorkers.disconnect();
       await service.shutdown();

@@ -42,14 +42,14 @@ interface MobileEventProjectionContext {
 }
 
 /** Use the same per-field winner for projection and for protecting user-selected names. */
-export function metadataTextWinner(database: AgentSqlDatabase, conversationId: string, field: 'title' | 'shortName' | 'executionPeerId') {
+export function metadataFieldWinner(database: AgentSqlDatabase, conversationId: string, field: 'title' | 'shortName' | 'executionPeerId' | 'disabledTools') {
   const path = `$.patch.${field}`;
   return database.getFirstAsync<{ eventId: string; value: string }>(
     `SELECT eventId, json_extract(eventJson, ?) AS value
      FROM conversation_events WHERE conversationId = ? AND kind = 'metadataPatch'
-       AND json_type(eventJson, ?) = 'text'
+       AND json_type(eventJson, ?) = ?
      ORDER BY lamportClock DESC, originNodeId DESC, eventId DESC LIMIT 1`,
-    [path, conversationId, path],
+    [path, conversationId, path, field === 'disabledTools' ? 'array' : 'text'],
   );
 }
 
@@ -279,8 +279,13 @@ export class MobileEventProjection {
     }
     for (const field of ['executionPeerId', 'title', 'shortName'] as const) {
       if (event.patch[field] === undefined) continue;
-      const winner = await metadataTextWinner(database, event.conversationId, field);
+      const winner = await metadataFieldWinner(database, event.conversationId, field);
       if (winner) patchWithoutSourceChannel[field] = winner.value;
+    }
+    // An empty array is a clear, not an absent field. Never use instanceDelta's clock here.
+    if (event.patch.disabledTools !== undefined) {
+      const winner = await metadataFieldWinner(database, event.conversationId, 'disabledTools');
+      if (winner) patchWithoutSourceChannel.disabledTools = parseJson(winner.value) as string[];
     }
     const existingWithoutDeletedSource = { ...existing };
     if (sourceChannel === null) delete existingWithoutDeletedSource.sourceChannel;
