@@ -1,4 +1,5 @@
 import { type AgentDeviceRpcClient, type AgentModelConfig, assertAgentModelConfig, getBuiltinLoopProfiles, sameModelSelection, type SharedModelAccount } from 'memeloop/mobile';
+import { mobileInstanceDelta } from '../../services/AgentLoopService/persona';
 import type { MobileAgentStorage } from '../../services/AgentStorageService';
 import type { AISettings } from '../../services/ExternalAPIService/config';
 
@@ -8,7 +9,12 @@ export interface ConversationModelOption {
   source: string;
 }
 
-export function modelOptions(settings: AISettings | undefined, localPeerId: string | undefined, localName: string, shared: readonly SharedModelAccount[]): ConversationModelOption[] {
+export function modelOptions(
+  settings: AISettings | undefined,
+  localPeerId: string | undefined,
+  localName: string,
+  shared: readonly SharedModelAccount[],
+): ConversationModelOption[] {
   return [
     ...(settings?.providers ?? []).flatMap(account =>
       account.models.map(model => ({
@@ -85,7 +91,7 @@ export async function saveConversationModel(
     originNodeId: localPeerId,
     eventId,
     timestamp: Date.now(),
-    patch: { instanceDelta: { ...metadata.instanceDelta, modelConfig: selection } },
+    patch: { instanceDelta: { ...mobileInstanceDelta(metadata.instanceDelta), modelConfig: selection } },
   });
   return selection;
 }

@@ -39,7 +39,7 @@ export function ConversationWorkflowSelector({ conversationId, definitionId, loc
       options={choices.map(choice => ({
         value: choice.key,
         label: choice.key === sharedWorkflowId ? t('Workflow.Builtin') : choice.key.split('/').pop() || choice.key,
-        description: choice.assistant,
+        description: choice.persona,
       }))}
       disabled={disabled || saving}
       onChange={key => {

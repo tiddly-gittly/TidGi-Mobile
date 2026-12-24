@@ -1,10 +1,11 @@
 import { resolveWorkflowSettings } from 'memeloop/mobile';
 import { localizedMode, workflowFields, workflowKey } from '../workflows';
 
-it('shares built-in defaults across assistants while isolating inline profiles', () => {
+it('shares implicit and explicit built-in defaults across personas while isolating inline profiles', () => {
   const builtin = { id: 'one', scriptReference: { kind: 'builtin' as const, id: 'builtin:agent-tool-loop/default' } };
   expect(workflowKey({ ...builtin, id: 'two' })).toBe(workflowKey(builtin));
-  expect(workflowKey({ id: 'legacy' })).not.toBe(workflowKey(builtin));
+  expect(workflowKey({ id: 'legacy' })).toBe(workflowKey(builtin));
+  expect(workflowKey({ id: 'review', loopId: 'agent-agent-loop' })).not.toBe(workflowKey(builtin));
   const source = { kind: 'source' as const, source: 'export default function* run() {}' };
   expect(workflowKey({ id: 'one', scriptReference: source })).not.toBe(workflowKey({ id: 'two', scriptReference: source }));
   expect(workflowKey({ id: 'one', scriptReference: { kind: 'specifier', specifier: 'project' } })).toBe('specifier:project');
@@ -28,6 +29,7 @@ it('derives valid defaults from custom send modes and hides unsupported host req
   expect(workflowFields({})).toEqual({});
   expect(localizedMode(sendModes[1], key => `translated:${key}`)).toEqual(sendModes[1]);
   expect(localizedMode({ id: 'queue', label: 'Queue for next turn' }, key => `translated:${key}`)).toMatchObject({
-    label: 'translated:Workflow.Queue', description: 'translated:Workflow.QueueHelp',
+    label: 'translated:Workflow.Queue',
+    description: 'translated:Workflow.QueueHelp',
   });
 });

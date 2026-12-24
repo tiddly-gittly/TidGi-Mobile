@@ -4,17 +4,19 @@ import {
   type LoopScriptCapabilities,
   resolveAgentLoopCapabilities,
   resolveWorkflowSettings,
+  sharedWorkflowId,
   type WorkflowSendMode,
   type WorkflowSetting,
   type WorkflowSettings,
 } from 'memeloop/mobile';
 import type { MobileAgentStorage } from '../AgentStorageService';
+import { resolveMobilePersona } from './persona';
 
 /** Script inspection is independent of credentials, provider setup and run recovery. */
 export function inspectMobileWorkflow(storage: MobileAgentStorage, profile: LoopProfile, conversationId?: string) {
   return resolveAgentLoopCapabilities({
     storage,
-    resolveAgentDefinition: () => Promise.resolve({ ...profile, systemPrompt: profile.systemPrompt ?? '', tools: profile.tools ?? [], version: profile.version ?? '1' }),
+    resolveAgentDefinition: () => Promise.resolve(resolveMobilePersona(profile)),
   }, { definitionId: profile.id, conversationId });
 }
 
@@ -40,13 +42,14 @@ export function workflowKey(profile: Pick<LoopProfile, 'id' | 'loopId' | 'script
   const reference = profile.scriptReference;
   if (reference?.kind === 'source') return `profile:${profile.id}`;
   if (reference?.kind === 'specifier') return `specifier:${reference.specifier}`;
-  return reference?.id ?? `legacy:${profile.loopId ?? 'agent-tool-loop'}`;
+  if (reference) return reference.id;
+  return !profile.loopId || profile.loopId === 'agent-tool-loop' ? sharedWorkflowId : `legacy:${profile.loopId}`;
 }
 
 export interface MobileWorkflowChoice {
   key: string;
   definitionId: string;
-  assistant: string;
+  persona: string;
 }
 
 /** Mobile has no selected wiki or source approval gate. Only offer admitted, global bundled scripts. */
@@ -58,11 +61,12 @@ export async function mobileWorkflowChoices(storage: MobileAgentStorage, current
   }
   const choices = new Map<string, MobileWorkflowChoice>();
   for (const profile of profiles.values()) {
-    if (profile.scriptReference?.kind !== 'builtin' || profile.id.startsWith('temp-') || !profile.name) continue;
+    if (profile.id.startsWith('temp-') || !profile.name) continue;
     if (profile.metadata?.workspaceId != null || profile.metadata?.workspaceName != null) continue;
     const key = workflowKey(profile);
+    if (profile.scriptReference?.kind !== 'builtin' && key !== sharedWorkflowId) continue;
     if (choices.has(key) && profile.id !== currentDefinitionId) continue;
-    choices.set(key, { key, definitionId: profile.id, assistant: profile.name });
+    choices.set(key, { key, definitionId: profile.id, persona: profile.name });
   }
   if (choices.size < 2) return [];
   const admitted: MobileWorkflowChoice[] = [];

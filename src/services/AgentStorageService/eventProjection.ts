@@ -41,6 +41,18 @@ interface MobileEventProjectionContext {
   bumpConversationListRevision(database: AgentSqlDatabase): Promise<void>;
 }
 
+/** Use the same per-field winner for projection and for protecting user-selected names. */
+export function metadataFieldWinner(database: AgentSqlDatabase, conversationId: string, field: 'title' | 'shortName' | 'executionPeerId' | 'disabledTools') {
+  const path = `$.patch.${field}`;
+  return database.getFirstAsync<{ eventId: string; value: string }>(
+    `SELECT eventId, json_extract(eventJson, ?) AS value
+     FROM conversation_events WHERE conversationId = ? AND kind = 'metadataPatch'
+       AND json_type(eventJson, ?) = ?
+     ORDER BY lamportClock DESC, originNodeId DESC, eventId DESC LIMIT 1`,
+    [path, conversationId, path, field === 'disabledTools' ? 'array' : 'text'],
+  );
+}
+
 export class MobileEventProjection {
   constructor(private readonly context: MobileEventProjectionContext) {}
 
@@ -265,16 +277,15 @@ export class MobileEventProjection {
       );
       if (winner) patchWithoutSourceChannel.lifecycle = JSON.parse(winner.lifecycle) as ConversationMeta['lifecycle'];
     }
-    if (event.patch.executionPeerId !== undefined) {
-      // Match Desktop's per-field LWW order even when peers deliver older pages last.
-      const winner = await database.getFirstAsync<{ executionPeerId: string }>(
-        `SELECT json_extract(eventJson, '$.patch.executionPeerId') AS executionPeerId
-         FROM conversation_events WHERE conversationId = ? AND kind = 'metadataPatch'
-           AND json_type(eventJson, '$.patch.executionPeerId') = 'text'
-         ORDER BY lamportClock DESC, originNodeId DESC, eventId DESC LIMIT 1`,
-        [event.conversationId],
-      );
-      if (winner) patchWithoutSourceChannel.executionPeerId = winner.executionPeerId;
+    for (const field of ['executionPeerId', 'title', 'shortName'] as const) {
+      if (event.patch[field] === undefined) continue;
+      const winner = await metadataFieldWinner(database, event.conversationId, field);
+      if (winner) patchWithoutSourceChannel[field] = winner.value;
+    }
+    // An empty array is a clear, not an absent field. Never use instanceDelta's clock here.
+    if (event.patch.disabledTools !== undefined) {
+      const winner = await metadataFieldWinner(database, event.conversationId, 'disabledTools');
+      if (winner) patchWithoutSourceChannel.disabledTools = parseJson(winner.value) as string[];
     }
     const existingWithoutDeletedSource = { ...existing };
     if (sourceChannel === null) delete existingWithoutDeletedSource.sourceChannel;
@@ -414,14 +425,13 @@ export class MobileEventProjection {
       `SELECT
         COUNT(*) AS count,
         (SELECT MAX(lamportClock) FROM conversation_events WHERE conversationId = ?) AS maximumLamportClock,
-        (SELECT content FROM messages WHERE conversationId = ? AND visible = 1 AND role = 'user' ORDER BY ${CURSOR_ORDER} LIMIT 1) AS firstUserContent,
         (SELECT originNodeId FROM messages WHERE conversationId = ? AND visible = 1 AND role = 'user' ORDER BY ${CURSOR_ORDER} LIMIT 1) AS firstUserOriginNodeId,
         (SELECT content FROM messages WHERE conversationId = ? AND visible = 1 ORDER BY ${CURSOR_ORDER_DESC} LIMIT 1) AS lastContent,
         (SELECT timestamp FROM messages WHERE conversationId = ? AND visible = 1 ORDER BY ${CURSOR_ORDER_DESC} LIMIT 1) AS lastTimestamp,
         (SELECT lamportClock FROM messages WHERE conversationId = ? AND visible = 1 ORDER BY ${CURSOR_ORDER_DESC} LIMIT 1) AS lastLamportClock,
         (SELECT originNodeId FROM messages WHERE conversationId = ? AND visible = 1 ORDER BY ${CURSOR_ORDER_DESC} LIMIT 1) AS lastOriginNodeId
        FROM messages WHERE conversationId = ? AND visible = 1`,
-      [conversationId, conversationId, conversationId, conversationId, conversationId, conversationId, conversationId, conversationId],
+      [conversationId, conversationId, conversationId, conversationId, conversationId, conversationId, conversationId],
     );
     if (!projection || projection.count === 0) {
       const existingRow = await database.getFirstAsync<{ metadataJson: string }>(
@@ -466,7 +476,7 @@ export class MobileEventProjection {
     const metadata: ConversationMeta = {
       ...existing,
       conversationId,
-      title: existing?.title || (projection.firstUserContent ? truncateUtf16(projection.firstUserContent, 80) : '') || 'Mobile conversation',
+      title: existing?.title ?? 'Mobile conversation',
       lastMessagePreview: projection.lastContent ? truncateUtf16(projection.lastContent, 240) : '',
       lastMessageTimestamp: projection.lastTimestamp ?? existing?.lastMessageTimestamp ?? Date.now(),
       messageCount: projection.count,
@@ -506,7 +516,7 @@ export class MobileEventProjection {
     const metadata: ConversationMeta = {
       ...existing,
       conversationId,
-      title: existing?.title || (firstUser ? truncateUtf16(firstUser.content, 80) : '') || 'Mobile conversation',
+      title: existing?.title ?? 'Mobile conversation',
       lastMessagePreview: truncateUtf16(last.content, 240),
       lastMessageTimestamp: last.timestamp,
       messageCount: (existing?.messageCount ?? 0) + inserted.length,

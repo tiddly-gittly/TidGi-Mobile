@@ -76,7 +76,7 @@ export function ConversationHistoryDialog({ conversationId, localPeerId, directo
               <View key={conversation.conversationId} style={styles.row}>
                 <List.Item
                   style={styles.summary}
-                  title={conversation.title === 'memeloop:general-assistant' ? t('AgentChat.NewConversationTitle') : conversation.title}
+                  title={!conversation.title || conversation.title === 'memeloop:general-assistant' ? t('AgentChat.NewConversationTitle') : conversation.title}
                   titleNumberOfLines={2}
                   description={conversation.lastMessagePreview || undefined}
                   descriptionNumberOfLines={1}

@@ -261,7 +261,7 @@ function AgentChatSessionView({
   const [modelPickerOpen, setModelPickerOpen] = useState(false);
   const [actionsOpen, setActionsOpen] = useState(false);
   const [bindingOpen, setBindingOpen] = useState(false);
-  const [settings, setSettings] = useState<{ mode: 'prompt' | 'parameters'; draft?: string }>();
+  const [settings, setSettings] = useState<{ mode: 'prompt' | 'parameters' | 'conversation'; draft?: string }>();
   const [openingMain, setOpeningMain] = useState(false);
   const [mainConversationError, setMainConversationError] = useState<Error>();
   const hosts = useMemo(() => executionHosts(devices, localPeerId, activeExecutionTargetId), [devices, localPeerId, activeExecutionTargetId]);
@@ -614,7 +614,7 @@ function AgentChatSessionView({
       )}
       {settings && (
         <ConversationSettings
-          key={activeExecutionTargetId}
+          key={`${activeExecutionTargetId}:${conversationId}:${settings.mode}`}
           localPeerId={localPeerId}
           conversationId={conversationId}
           client={settingsClient}
@@ -666,6 +666,14 @@ function AgentChatSessionView({
               />
             }
           >
+            <Menu.Item
+              leadingIcon='cog-outline'
+              title={t('AgentChat.ConversationSettings')}
+              onPress={() => {
+                setActionsOpen(false);
+                setSettings({ mode: 'conversation' });
+              }}
+            />
             <Menu.Item
               leadingIcon='link-variant'
               title={t('ConversationEntry.Title')}
@@ -846,7 +854,7 @@ export const AgentChat: FC<StackScreenProps<RootStackParameterList, 'AgentChat'>
               const id = createSecureDurableId('mobile-conversation');
               await mobileAgentStorage.appendLocalEvent({
                 conversationId: id,
-                eventId: createSecureDurableId('mobile-metadata'),
+                eventId: `metadata:create:${id}`,
                 kind: 'metadataPatch',
                 originNodeId: identity.peerId,
                 patch: { definitionId: DEFAULT_AGENT_DEFINITION_ID, executionPeerId: identity.peerId, isUserInitiated: true, title: t('AgentChat.NewConversationTitle') },
@@ -881,7 +889,7 @@ export const AgentChat: FC<StackScreenProps<RootStackParameterList, 'AgentChat'>
     const nextConversationId = createSecureDurableId('mobile-conversation');
     await mobileAgentStorage.appendLocalEvent({
       conversationId: nextConversationId,
-      eventId: createSecureDurableId('mobile-metadata'),
+      eventId: `metadata:create:${nextConversationId}`,
       kind: 'metadataPatch',
       originNodeId: localPeerId,
       patch: { definitionId: DEFAULT_AGENT_DEFINITION_ID, executionPeerId: localPeerId, isUserInitiated: true, title: t('AgentChat.NewConversationTitle') },

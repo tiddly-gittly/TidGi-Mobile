@@ -1,7 +1,8 @@
 import type { AgentDeviceRpcClient } from 'memeloop/mobile';
-import { PromptPreviewAuditSessionStore } from 'memeloop/mobile';
+import { AGENT_DEVICE_RPC_METHODS, createAgentDeviceRpcClient, PromptPreviewAuditSessionStore } from 'memeloop/mobile';
 import React from 'react';
 import { getActiveMobileAgentLoopService, type MobileAgentLoopService } from '../../../services/AgentLoopService';
+import { mobileAgentStorage } from '../../../services/AgentStorageService';
 import { ConversationSettings } from '../ConversationSettings';
 
 jest.mock('expo-crypto', () => ({ randomUUID: () => jest.requireActual<typeof import('node:crypto')>('node:crypto').randomUUID() }));
@@ -11,6 +12,7 @@ jest.mock('react-native-paper', () => ({
   Appbar: { Header: 'Header', BackAction: 'Back', Content: 'Title' },
   ActivityIndicator: 'Busy',
   Button: 'Button',
+  Checkbox: { Item: 'Checkbox' },
   Text: 'Text',
   TextInput: 'TextInput',
   useTheme: () => ({ colors: {} }),
@@ -18,7 +20,7 @@ jest.mock('react-native-paper', () => ({
 jest.mock('@memeloop/react-ui/native', () => ({ NativePromptExecutionInspector: 'Inspector' }));
 jest.mock('../../../services/AgentLoopService', () => ({ getActiveMobileAgentLoopService: jest.fn() }));
 jest.mock('../../../services/AgentLoopService/modelRoutes', () => ({}));
-jest.mock('../../../services/AgentStorageService', () => ({}));
+jest.mock('../../../services/AgentStorageService', () => ({ mobileAgentStorage: { getAgentDefinition: jest.fn(), getConversationMeta: jest.fn(), appendLocalEvent: jest.fn() } }));
 
 interface Node {
   props: {
@@ -26,6 +28,8 @@ interface Node {
     onFieldSelect?: (path: string[]) => void;
     onChangeText(text: string): void;
     value?: string;
+    label?: string;
+    status?: string;
     children?: string;
     audit: ReturnType<PromptPreviewAuditSessionStore['createSession']>;
   };
@@ -94,6 +98,102 @@ afterEach(async () => {
     view.unmount();
   });
   jest.restoreAllMocks();
+});
+
+it('combines host and MJS tools without a persona allowlist or a model request', async () => {
+  const profile = {
+    id: 'minimal',
+    name: 'Minimal',
+    description: 'No fixed tool lists',
+    loopId: 'agent-tool-loop',
+    scriptReference: { kind: 'builtin', id: 'builtin:agent-tool-loop/default' },
+  };
+  (mobileAgentStorage.getConversationMeta as jest.Mock).mockResolvedValue({ title: 'New', definitionId: profile.id });
+  (mobileAgentStorage.getAgentDefinition as jest.Mock).mockResolvedValue(profile);
+  const getConversationToolGroups = jest.fn().mockResolvedValue(['localLookup', 'updateAvatar', 'conversation_send', 'conversation_readMessages', 'updateAvatar']);
+  const getLoopService = jest.fn().mockResolvedValue({ getConversationToolGroups });
+  await flush(() => {
+    view = create(<ConversationSettings mode='conversation' localPeerId='phone' conversationId='conversation' getLoopService={getLoopService} onClose={jest.fn()} />);
+  });
+  const tools = view.root.findAllByType('Checkbox').map(box => box.props.label);
+  expect(tools).toEqual(expect.arrayContaining(['localLookup', 'updateAvatar', 'conversation_send', 'conversation_readMessages']));
+  expect(tools).not.toContain('generateImage');
+  expect(new Set(tools).size).toBe(tools.length);
+  expect(getConversationToolGroups).toHaveBeenCalledWith('conversation');
+});
+
+it('requests only the remote conversation tool groups and saves a standalone opt-out without disclosing local settings', async () => {
+  const requests: Array<{ method: string; parameters: unknown }> = [];
+  const client = createAgentDeviceRpcClient({
+    peerId: 'desktop',
+    createRequestId: () => 'rpc-id',
+    sendRpc: (_peer, method, parameters) => {
+      requests.push({ method, parameters });
+      return Promise.resolve({ groups: ['desktopSearch', 'updateConversationIdentity'] });
+    },
+  });
+  (mobileAgentStorage.getConversationMeta as jest.Mock).mockResolvedValue({
+    title: 'Notes',
+    definitionId: 'custom',
+    disabledTools: [],
+    instanceDelta: { agentFrameworkConfig: { plugins: [{ toolId: 'phoneOnly' }], disabledTools: ['desktopSearch'] } },
+  });
+  const getLoopService = jest.fn();
+  const appendLocalEvent = jest.spyOn(mobileAgentStorage, 'appendLocalEvent');
+  await flush(() => {
+    view = create(
+      <ConversationSettings mode='conversation' localPeerId='phone' conversationId='conversation' client={client} getLoopService={getLoopService} onClose={jest.fn()} />,
+    );
+  });
+  expect(requests).toEqual([{ method: AGENT_DEVICE_RPC_METHODS.getConversationToolGroups, parameters: { conversationId: 'conversation' } }]);
+  expect(getLoopService).not.toHaveBeenCalled();
+  const boxes = view.root.findAllByType('Checkbox');
+  expect(boxes.map(box => box.props.label)).toEqual(['desktopSearch', 'updateConversationIdentity']);
+  expect(boxes[0].props.status).toBe('checked');
+  await flush(() => {
+    boxes[0].props.onPress();
+  });
+  await press('conversation-settings-save');
+  expect(appendLocalEvent).toHaveBeenCalledWith(expect.objectContaining({ patch: { disabledTools: ['desktopSearch'] } }));
+});
+
+it('renames manually and re-enables a legacy tool without losing its settings or more recent model edits', async () => {
+  const plugin = { id: 'fullReplacement', toolId: 'conversation_send', parameters: { scope: 'local' } };
+  const meta = {
+    title: 'New',
+    definitionId: 'memeloop:general-assistant',
+    instanceDelta: { agentFrameworkConfig: { plugins: [{ ...plugin, enabled: false }, { toolId: 'fullReplacement' }] } },
+  };
+  const modelConfig = { providerId: 'shared', modelId: 'new' };
+  const appendLocalEvent = jest.spyOn(mobileAgentStorage, 'appendLocalEvent');
+  (mobileAgentStorage.getConversationMeta as jest.Mock).mockResolvedValueOnce(meta).mockResolvedValueOnce({
+    ...meta,
+    instanceDelta: { ...meta.instanceDelta, modelConfig },
+  });
+  const getLoopService = jest.fn().mockRejectedValue(new Error('offline'));
+  const onClose = jest.fn();
+  await flush(() => {
+    view = create(<ConversationSettings mode='conversation' localPeerId='phone' conversationId='conversation' getLoopService={getLoopService} onClose={onClose} />);
+  });
+  const boxes = view.root.findAllByType('Checkbox');
+  expect(boxes.map(box => box.props.label)).not.toContain('fullReplacement');
+  const send = boxes.find(box => box.props.label === 'conversation_send')!;
+  expect(send.props.status).toBe('unchecked');
+  await flush(() => {
+    send.props.onPress();
+  });
+  await flush(() => {
+    control('conversation-title').onChangeText('Notes');
+  });
+  expect(appendLocalEvent).not.toHaveBeenCalled();
+  await press('conversation-settings-save');
+  expect(appendLocalEvent).toHaveBeenCalledWith(expect.objectContaining({
+    conversationId: 'conversation',
+    originNodeId: 'phone',
+    patch: { title: 'Notes', disabledTools: [] },
+  }));
+  expect(onClose).toHaveBeenCalled();
+  expect(getLoopService).toHaveBeenCalledTimes(1);
 });
 
 it('opens valid audit sessions, releases them on switching and never reconfigures the runtime for history', async () => {

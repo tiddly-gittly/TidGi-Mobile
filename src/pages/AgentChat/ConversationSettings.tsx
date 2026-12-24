@@ -1,17 +1,18 @@
 import { getReasoningEffortLabels, NativeModelParameterFields, NativePromptExecutionInspector, type NativePromptExecutionInspectorHandle } from '@memeloop/react-ui/native';
-import { randomUUID } from 'expo-crypto';
-import type { AgentDeviceRpcClient, ConversationModelParameters, PromptNode, PromptPreviewPreparedExecution } from 'memeloop/mobile';
-import { assertAgentModelConfig, PromptPreviewAuditSessionStore } from 'memeloop/mobile';
+import type { AgentDeviceRpcClient, ConversationModelParameters } from 'memeloop/mobile';
+import { assertAgentModelConfig } from 'memeloop/mobile';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Modal, ScrollView, StyleSheet, View } from 'react-native';
-import { ActivityIndicator, Appbar, Button, Text, TextInput, useTheme } from 'react-native-paper';
-import { getActiveMobileAgentLoopService, type MobileAgentLoopService } from '../../services/AgentLoopService';
+import { ActivityIndicator, Appbar, Button, Checkbox, Text, TextInput, useTheme } from 'react-native-paper';
+import type { MobileAgentLoopService } from '../../services/AgentLoopService';
 import { resolveMobileCatalogModel } from '../../services/AgentLoopService/modelRoutes';
 import { promptAtPath } from '../../services/AgentLoopService/promptSource';
 import { mobileAgentStorage } from '../../services/AgentStorageService';
 import { createSecureDurableId } from '../../services/SecureIdService';
 import { saveConversationModel } from './conversationModels';
+import { type ConversationOptions, readConversationOptions, saveConversationOptions } from './conversationOptions';
+import { type ConversationPromptAudit, openConversationPromptAudit, promptComparisonProps } from './conversationPromptAudit';
 
 const styles = StyleSheet.create({
   container: { flex: 1 },
@@ -25,40 +26,36 @@ export function ConversationSettings({ conversationId, localPeerId, client, getL
   localPeerId: string;
   client?: AgentDeviceRpcClient;
   getLoopService: () => Promise<MobileAgentLoopService>;
-  mode: 'prompt' | 'parameters';
+  mode: 'prompt' | 'parameters' | 'conversation';
   draft?: string;
   onClose: () => void;
 }) {
   const { t, i18n } = useTranslation();
   const theme = useTheme();
   const [source, setSource] = useState<'next' | 'latest'>('next');
-  const [template, setTemplate] = useState<{ definitionId: string; prompts: PromptNode[] }>();
+  const promptContext = useMemo(() => ({ conversationId, client, getLoopService, draft }), [conversationId, client, getLoopService, draft]);
+  const [session, setSession] = useState<ConversationPromptAudit>();
+  const { audit, template } = session ?? {};
   const [edit, setEdit] = useState<{ path: string[]; label: string; text: string; initial: string }>();
   const [refresh, setRefresh] = useState(0);
-  const [audit, setAudit] = useState<PromptPreviewPreparedExecution>();
   const [model, setModel] = useState<ConversationModelParameters>();
+  const [options, setOptions] = useState<ConversationOptions>();
   const [busy, setBusy] = useState(true);
   const [failed, setFailed] = useState(false);
   const remoteParameters = useRef(false);
   const inspectorReference = useRef<NativePromptExecutionInspectorHandle>(null);
-  // Audit tokens cannot contain the ':' separator used by durable event IDs.
-  const store = useMemo(() => new PromptPreviewAuditSessionStore({ createSessionId: randomUUID, createRevision: randomUUID }), []);
   useEffect(() => {
     const abort = new AbortController();
     setBusy(true);
     setFailed(false);
-    setAudit(undefined);
-    setTemplate(undefined);
+    setSession(undefined);
     setEdit(undefined);
-    const requestId = createSecureDurableId('prompt-request');
-    let prepared: PromptPreviewPreparedExecution | undefined;
-    const release = (value: PromptPreviewPreparedExecution) => {
-      const request = { sessionId: value.sessionId, expectedRevision: value.revision };
-      if (client) void client.releasePromptPreviewAuditSession({ ...request, conversationId }).catch(() => undefined);
-      else store.release(request);
-    };
+    let prepared: ConversationPromptAudit | null = null;
     void (async () => {
-      if (mode === 'parameters') {
+      if (mode === 'conversation') {
+        const value = await readConversationOptions(mobileAgentStorage, conversationId, abort.signal, getLoopService, client);
+        if (!abort.signal.aborted) setOptions(value);
+      } else if (mode === 'parameters') {
         // A newly picked model may not have reached the execution host yet.
         // Explicit owners are editable here even for a remote-only definition.
         const meta = await mobileAgentStorage.getConversationMeta(conversationId, { signal: abort.signal });
@@ -81,38 +78,21 @@ export function ConversationSettings({ conversationId, localPeerId, client, getL
           : await (await getLoopService()).getConversationModelParameters(conversationId);
         if (!abort.signal.aborted) setModel(value);
       } else {
-        if (client) {
-          prepared = await client.preparePromptPreviewExecutionModelRequest(
-            { conversationId, requestId, ...(source === 'latest' ? { source: 'last-request' as const } : draft === undefined ? {} : { inputText: draft }) },
-            { signal: abort.signal },
-          );
-        } else if (source === 'latest') {
-          // Inspecting history must not create a runtime or reconfigure an active provider.
-          const snapshot = getActiveMobileAgentLoopService()?.getLatestModelRequest(conversationId);
-          if (!snapshot) return;
-          prepared = store.createSession(snapshot);
-        } else {
-          const result = await (await getLoopService()).preparePromptPreview(conversationId, draft, abort.signal);
-          abort.signal.throwIfAborted();
-          prepared = store.createSession({ request: result.prepared.request, provenance: result.prepared.provenance });
-          const prompts = result.definition.agentFrameworkConfig?.prompts;
-          if (prompts?.length) setTemplate({ definitionId: result.definitionId, prompts });
-        }
-        if (abort.signal.aborted) release(prepared);
-        else setAudit(prepared);
+        prepared = await openConversationPromptAudit(promptContext, source, abort.signal);
+        if (!prepared) return;
+        if (abort.signal.aborted) prepared.release();
+        else setSession(prepared);
       }
-    })().catch((error: unknown) => {
-      if (client && source === 'latest' && error instanceof Error && error.message === 'prompt_preview_last_request_unavailable') return;
+    })().catch(() => {
       if (!abort.signal.aborted) setFailed(true);
     }).finally(() => {
       if (!abort.signal.aborted) setBusy(false);
     });
     return () => {
       abort.abort();
-      if (prepared) release(prepared);
-      else if (client && mode === 'prompt') void client.cancelPromptPreview({ conversationId, requestId }).catch(() => undefined);
+      prepared?.release();
     };
-  }, [client, conversationId, draft, getLoopService, mode, refresh, source, store]);
+  }, [client, conversationId, getLoopService, mode, promptContext, refresh, source]);
   const back = () => {
     if (edit) {
       if (!busy) {
@@ -135,13 +115,20 @@ export function ConversationSettings({ conversationId, localPeerId, client, getL
     }
   };
   const save = async () => {
-    if (!model) return;
+    if (busy || (!model && !options)) return;
     setBusy(true);
     setFailed(false);
     try {
-      if (!client) await (await getLoopService()).setConversationModelParameters(conversationId, model.selection);
-      else if (remoteParameters.current) await client.setConversationModelParameters({ conversationId, selection: model.selection });
-      else await saveConversationModel(mobileAgentStorage, conversationId, localPeerId, model.selection, createSecureDurableId('model-parameters'), { expected: model.selection });
+      if (options) await saveConversationOptions(mobileAgentStorage, options, localPeerId, createSecureDurableId('conversation-settings'));
+      else if (model) {
+        if (!client) await (await getLoopService()).setConversationModelParameters(conversationId, model.selection);
+        else if (remoteParameters.current) await client.setConversationModelParameters({ conversationId, selection: model.selection });
+        else {
+          await saveConversationModel(mobileAgentStorage, conversationId, localPeerId, model.selection, createSecureDurableId('model-parameters'), {
+            expected: model.selection,
+          });
+        }
+      }
       onClose();
     } catch {
       setFailed(true);
@@ -153,7 +140,7 @@ export function ConversationSettings({ conversationId, localPeerId, client, getL
       <View style={[styles.container, { backgroundColor: theme.colors.background }]}>
         <Appbar.Header>
           <Appbar.BackAction accessibilityLabel={t('AgentChat.Preview.Back')} onPress={back} />
-          <Appbar.Content title={t(mode === 'prompt' ? 'AgentChat.Prompt' : 'AgentChat.ModelParameters')} />
+          <Appbar.Content title={t(mode === 'conversation' ? 'AgentChat.ConversationSettings' : mode === 'prompt' ? 'AgentChat.Prompt' : 'AgentChat.ModelParameters')} />
         </Appbar.Header>
         {mode === 'prompt' && !edit && (
           <View style={styles.tabs}>
@@ -175,6 +162,37 @@ export function ConversationSettings({ conversationId, localPeerId, client, getL
         )}
         {failed && <Text accessibilityRole='alert'>{t(edit ? 'AgentChat.Preview.SaveFailed' : 'AgentChat.GenericErrorMessage')}</Text>}
         {busy && <ActivityIndicator />}
+        {options && (
+          <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps='handled'>
+            <TextInput
+              testID='conversation-title'
+              label={t('Title')}
+              value={options.title}
+              editable={!busy}
+              onChangeText={title => {
+                setOptions({ ...options, title });
+              }}
+            />
+            {options.tools.length > 0 && <Text variant='titleMedium'>{t('AgentChat.ConversationTools')}</Text>}
+            {options.tools.map(id => {
+              const disabled = options.disabledTools.includes(id);
+              return (
+                <Checkbox.Item
+                  key={id}
+                  label={id}
+                  status={disabled ? 'unchecked' : 'checked'}
+                  disabled={busy}
+                  onPress={() => {
+                    setOptions({ ...options, disabledTools: disabled ? options.disabledTools.filter(tool => tool !== id) : [...options.disabledTools, id] });
+                  }}
+                />
+              );
+            })}
+            <Button testID='conversation-settings-save' mode='contained' disabled={busy || (options.title !== options.initial.title && !options.title.trim())} onPress={save}>
+              {t('Common.Save')}
+            </Button>
+          </ScrollView>
+        )}
         {mode === 'prompt' && source === 'latest' && !busy && !failed && !audit && (
           <Text testID='prompt-preview-no-latest' style={styles.content}>{t(client ? 'AgentChat.Preview.NoRemoteLatest' : 'AgentChat.Preview.NoLatest')}</Text>
         )}
@@ -197,12 +215,13 @@ export function ConversationSettings({ conversationId, localPeerId, client, getL
             <Button disabled={busy} onPress={back}>{t('Common.Cancel')}</Button>
           </ScrollView>
         )}
-        {audit && !edit && (
+        {session && !edit && (
           <ScrollView style={styles.scroll} contentContainerStyle={styles.content} keyboardShouldPersistTaps='handled'>
             {source === 'next' && <Text variant='bodySmall'>{t('AgentChat.Preview.NextDescription')}</Text>}
             <NativePromptExecutionInspector
-              key={audit.sessionId}
+              key={session.audit.sessionId}
               ref={inspectorReference}
+              {...promptComparisonProps(promptContext, source, i18n)}
               onFieldSelect={!client && source === 'next' && template
                 ? path => {
                   const node = promptAtPath(template.prompts, path);
@@ -228,11 +247,8 @@ export function ConversationSettings({ conversationId, localPeerId, client, getL
                 source: source => t(`AgentChat.Preview.Sources.${source}`),
                 role: role => t(`AgentChat.Preview.Roles.${role}`, { defaultValue: role }),
               }}
-              audit={audit}
-              controller={{
-                getAuditPage: async (request, options) => client ? client.getPromptPreviewAuditPage({ ...request, conversationId }, options) : store.getPage(request),
-                getAuditDetail: async (request, options) => client ? client.getPromptPreviewAuditDetail({ ...request, conversationId }, options) : store.getDetail(request),
-              }}
+              audit={session.audit}
+              controller={session.controller}
             />
           </ScrollView>
         )}

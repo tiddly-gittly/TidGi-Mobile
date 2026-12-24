@@ -7,7 +7,7 @@ import { MobileConversationInboxStore } from './conversationInboxStore';
 import { MobileConversationObservers } from './conversationObservers';
 import { MobileConversationQueries } from './conversationQueries';
 import { MobileEventMutations } from './eventMutations';
-import { MobileEventProjection } from './eventProjection';
+import { metadataFieldWinner, MobileEventProjection } from './eventProjection';
 import { MobileEventQueries } from './eventQueries';
 import { initializeAgentDatabase } from './initializeDatabase';
 import { MobileMessageDetails } from './messageDetails';
@@ -82,6 +82,9 @@ export { MOBILE_AGENT_DATABASE_NAME } from './storageShared';
 
 import type { LocalChatMessageDraft } from './storageShared';
 import { defaultDatabaseFactory, parseJson } from './storageShared';
+
+type ConversationIdentityPatch = Partial<Pick<ConversationMeta, 'title' | 'shortName'>>;
+const identityToolNamespace = 'metadata:identity-tool';
 
 /** SQLite storage for indexed conversation events, messages, attachments, and execution state. */
 export class MobileAgentStorage implements FullAgentStorage, AtomicAgentRetryStore, AttachmentUploadStore {
@@ -468,6 +471,45 @@ export class MobileAgentStorage implements FullAgentStorage, AtomicAgentRetrySto
     const event = await this.eventMutations.appendLocalEvent(draft);
     await this.notifyInactive([event]);
     return event;
+  }
+
+  public async updateConversationIdentityFromTool(conversationId: string, originNodeId: string, input: ConversationIdentityPatch, signal?: AbortSignal) {
+    const updated: ConversationIdentityPatch = {};
+    const protectedFields: Array<keyof ConversationIdentityPatch> = [];
+    // Serialize the ownership check with manual edits, sync and the resulting event.
+    await this.mutate(async database => {
+      signal?.throwIfAborted();
+      const row = await database.getFirstAsync<{ metadataJson: string }>('SELECT metadataJson FROM conversations WHERE conversationId = ?', [conversationId]);
+      const meta = row && parseJson(row.metadataJson) as ConversationMeta;
+      if (!meta || (meta.lifecycle?.state ?? 'active') !== 'active' || (meta.executionPeerId ?? originNodeId) !== originNodeId) {
+        throw new Error('Conversation is unavailable for naming');
+      }
+      const config = meta.instanceDelta?.agentFrameworkConfig as { disabledTools?: string[] } | undefined;
+      if ((meta.disabledTools ?? config?.disabledTools)?.includes('updateConversationIdentity')) throw new Error('updateConversationIdentity is disabled');
+      for (const field of ['title', 'shortName'] as const) {
+        const value = input[field];
+        if (value === undefined) continue;
+        const winner = await metadataFieldWinner(database, conversationId, field);
+        const replaceable = winner
+          ? winner.eventId === `metadata:create:${conversationId}` || winner.eventId.startsWith(`${identityToolNamespace}:`)
+          : field === 'shortName';
+        if (!replaceable || winner?.value !== meta[field]) protectedFields.push(field);
+        else if (value !== meta[field]) updated[field] = value;
+      }
+      signal?.throwIfAborted();
+      if (!Object.keys(updated).length) return;
+      const event = await this.eventProjection.appendLocalEventInTransaction(database, {
+        conversationId,
+        eventId: this.idFactory(identityToolNamespace),
+        kind: 'metadataPatch',
+        originNodeId,
+        timestamp: Date.now(),
+        patch: updated,
+      });
+      await this.eventProjection.projectEvent(database, event);
+      signal?.throwIfAborted();
+    });
+    return { updated, protectedFields };
   }
 
   public async switchConversationWorkflow(conversationId: string, originNodeId: string, expectedDefinitionId: string, definitionId: string): Promise<void> {

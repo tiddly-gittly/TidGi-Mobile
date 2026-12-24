@@ -22,7 +22,7 @@ import {
   type ConversationEvent,
   type ConversationMessageCursor,
 } from 'memeloop';
-import { ChatSyncEngine, type ChatSyncPeer } from 'memeloop/device-network/portable';
+import { ChatSyncEngine, type ChatSyncPeer, mainConversationSyncStorage } from 'memeloop/device-network/portable';
 import { runStorageConformance } from 'memeloop/testing';
 import { createHash } from 'node:crypto';
 import { mkdtempSync, rmSync } from 'node:fs';
@@ -394,8 +394,20 @@ describe('MobileAgentStorage', () => {
     ]);
     await expect(second.listConversationsPage({ limit: 20, maxBytes: 256 * 1024 })).resolves.toMatchObject({
       reset: false,
-      items: [expect.objectContaining({ conversationId: 'conversation-1', messageCount: 2, originClock: 2, title: 'Plan a game' })],
+      items: [expect.objectContaining({ conversationId: 'conversation-1', messageCount: 2, originClock: 2, title: 'Mobile conversation' })],
     });
+  });
+
+  it('does not turn private user text into a title on tail insert or projection rebuild', async () => {
+    const current = storage();
+    await current.insertMessagesIfAbsent([message('user', 1, 'Private first line')]);
+    const meta = await current.getConversationMeta('conversation-1');
+    expect(meta).toMatchObject({ title: 'Mobile conversation', lastMessagePreview: 'Private first line' });
+    await current.upsertConversationMetadata({ ...meta!, title: '' });
+    expect((await current.getConversationMeta('conversation-1'))?.title).toBe('');
+    await current.upsertConversationMetadata({ ...meta!, title: 'Manual' });
+    await current.insertMessagesIfAbsent([message('assistant', 2)]);
+    expect((await current.getConversationMeta('conversation-1'))?.title).toBe('Manual');
   });
 
   it('keeps resident and timeline projections valid at UTF-16 surrogate boundaries', async () => {
@@ -2279,6 +2291,45 @@ it('converges on the execution host despite out-of-order metadata, sync relays a
   await remote.insertMessagesIfAbsent([message('tail', 5)]);
   await remote.insertMessagesIfAbsent([message('earlier', 4)]);
   expect(await remote.getConversationMeta('conversation-1')).toMatchObject({ title: 'Updated', executionPeerId: 'desktop' });
+});
+
+it('relays main conversation tool choices independently of local settings and clears them even when old pages arrive late', async () => {
+  const source = new MobileAgentStorage(() => Promise.resolve(createTestDatabase()));
+  const relay = new MobileAgentStorage(() => Promise.resolve(createTestDatabase()));
+  const target = new MobileAgentStorage(() => Promise.resolve(createTestDatabase()));
+  const conversationId = 'conversation-1';
+  const draft = { conversationId, originNodeId: 'desktop', timestamp: 1, kind: 'metadataPatch' as const };
+  await source.appendLocalEvent({
+    ...draft,
+    eventId: 'initial',
+    patch: { isUserInitiated: true, title: 'Main', instanceDelta: { private: 'local' } },
+  });
+  await source.appendLocalEvent({ ...draft, eventId: 'disable', patch: { disabledTools: ['updateAvatar', 'updateConversationIdentity'] } });
+  const page = async (storage: MobileAgentStorage) =>
+    (await mainConversationSyncStorage(storage).getConversationEventPage(conversationId, { direction: 'forward', limit: 50 })).items;
+  const first = await page(source);
+  expect(first[0]).toMatchObject({ patch: { title: 'Main' } });
+  expect(first[0]).not.toHaveProperty('patch.instanceDelta');
+  await mainConversationSyncStorage(relay).insertEventsIfAbsent(first);
+  expect((await relay.getConversationMeta(conversationId))?.disabledTools).toEqual(['updateAvatar', 'updateConversationIdentity']);
+  await expect(relay.updateConversationIdentityFromTool(conversationId, 'phone', { shortName: 'Blocked' })).rejects.toThrow('disabled');
+  await relay.appendLocalEvent({ ...draft, eventId: 'clear', originNodeId: 'phone', patch: { disabledTools: [] } });
+  await relay.appendLocalEvent({ ...draft, eventId: 'rename', originNodeId: 'phone', patch: { title: 'Manual' } });
+  const forwarded = await page(relay);
+  expect(forwarded.map(event => event.eventId)).toContain('disable');
+  const destination = mainConversationSyncStorage(target);
+  await destination.insertEventsIfAbsent(forwarded.filter(event => event.eventId !== 'disable'));
+  await destination.insertEventsIfAbsent(forwarded.filter(event => event.eventId === 'disable'));
+  await target.appendLocalEvent({
+    ...draft,
+    originNodeId: 'local',
+    eventId: 'model',
+    patch: { instanceDelta: { agentFrameworkConfig: { disabledTools: ['updateConversationIdentity'] } } },
+  });
+  await target.insertMessagesIfAbsent([message('tail', 6)]);
+  await target.insertMessagesIfAbsent([message('earlier', 5)]);
+  expect(await target.getConversationMeta(conversationId)).toMatchObject({ disabledTools: [], title: 'Manual' });
+  await expect(target.updateConversationIdentityFromTool(conversationId, 'local', { shortName: 'Allowed' })).resolves.toMatchObject({ updated: { shortName: 'Allowed' } });
 });
 
 it('preserves independent short names through message projection and event sync', async () => {

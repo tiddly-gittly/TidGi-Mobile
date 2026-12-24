@@ -7,7 +7,9 @@ jest.mock('expo-file-system', () => ({
 jest.mock('expo-sqlite', () => ({ openDatabaseAsync: jest.fn() }));
 jest.mock('react-native', () => ({
   AppState: { currentState: 'active', addEventListener: () => ({ remove: jest.fn() }) },
+  StyleSheet: { create: (styles: unknown) => styles },
 }));
+jest.mock('react-native-webview', () => ({}));
 jest.mock('expo-crypto', () => {
   const { randomFillSync, randomUUID, webcrypto } = jest.requireActual<typeof import('node:crypto')>('node:crypto');
   return {
@@ -27,15 +29,21 @@ jest.mock('expo-crypto', () => {
 });
 
 import Database from 'better-sqlite3';
-import type { AgentDefinition, ILLMProvider, PortableLlmRequest, PortableLlmStreamPart } from 'memeloop/mobile';
+import type { AgentDefinition, ConversationTool, ILLMProvider, PortableLlmRequest, PortableLlmStreamPart } from 'memeloop/mobile';
+import { runScript } from 'memeloop/scripts';
+import { runInNewContext } from 'node:vm';
 
 import { createMobileAgentSessionClients } from '../../../pages/AgentChat/agentSessionClients';
 import { saveConversationModel } from '../../../pages/AgentChat/conversationModels';
+import { readConversationOptions, saveConversationOptions } from '../../../pages/AgentChat/conversationOptions';
 import { MobileRemoteExecutionAdapter } from '../../../pages/AgentChat/remoteExecutionAdapter';
 import { type AgentSqlDatabase, MobileAgentStorage } from '../../AgentStorageService';
 import { installMobileCrypto } from '../../MobileCryptoService';
 import { MobileAgentLoopService } from '..';
+import { createMobileToolRegistry } from '../mobileTools';
 import { createMobileModelRegistry } from '../modelRoutes';
+import { scriptWorkerHostSource } from '../ScriptWorkerHost';
+import { createMobileScriptWorkerSession, scriptWorkers } from '../scriptWorkers';
 import { readMobileWorkflow } from '../workflows';
 
 const openTestDatabases = new Set<Database.Database>();
@@ -518,11 +526,20 @@ describe('Mobile real MemeLoop runtime without WebCrypto', () => {
     }
   });
 
-  it('rejects local Goal creation for a plain workflow and refreshes capabilities after its MJS changes', async () => {
+  it('rejects Goal for a workflow without it and follows the implicit default when the MJS override is removed', async () => {
     installMobileCrypto();
     const database = testDatabase();
     const storage = new MobileAgentStorage(() => Promise.resolve(database));
-    const definition: AgentDefinition = { id: 'plain', name: 'Plain', description: 'Plain workflow', tools: [], systemPrompt: '', version: '1', loopId: 'agent-tool-loop' };
+    const definition: AgentDefinition = {
+      id: 'plain',
+      name: 'Plain',
+      description: 'Review workflow',
+      tools: [],
+      systemPrompt: '',
+      version: '1',
+      loopId: 'agent-agent-loop',
+      scriptReference: { kind: 'builtin', id: 'builtin:agent-agent-loop/quality-gate' },
+    };
     const conversationId = 'plain-chat';
     await storage.appendLocalEvent({
       conversationId,
@@ -546,7 +563,8 @@ describe('Mobile real MemeLoop runtime without WebCrypto', () => {
       expect(await service.supportsGoal(input)).toBe(false);
       await expect(service.goals.start({ ...input, objective: 'Do the work' })).rejects.toThrow('goal_workflow_unsupported');
       expect(await storage.goals.get(conversationId)).toBeNull();
-      definition.scriptReference = { kind: 'builtin', id: 'builtin:agent-tool-loop/default' };
+      definition.loopId = 'agent-tool-loop';
+      delete definition.scriptReference;
       await database.runAsync('UPDATE definitions SET definitionJson = ? WHERE id = ?', [JSON.stringify(definition), definition.id]);
       expect(await service.supportsGoal(input)).toBe(true);
     } finally {
@@ -564,7 +582,7 @@ describe('Mobile real MemeLoop runtime without WebCrypto', () => {
       kind: 'metadataPatch',
       originNodeId: 'phone-peer',
       timestamp: 1,
-      patch: { definitionId: 'memeloop:general-assistant', isUserInitiated: true },
+      patch: { definitionId: 'memeloop:general-assistant', isUserInitiated: true, instanceDelta: { agentFrameworkConfig: { disabledTools: ['runToolScript'] } } },
     });
     let requests = 0;
     const provider: ILLMProvider = {
@@ -777,6 +795,308 @@ describe('Mobile real MemeLoop runtime without WebCrypto', () => {
       await service.shutdown();
     }
   });
+  it('updates only default or tool-owned names and rolls back cancelled identity edits', async () => {
+    installMobileCrypto();
+    const database = testDatabase();
+    const controller = new AbortController();
+    let sequence = 0;
+    const storage = new MobileAgentStorage(() => Promise.resolve(database), namespace => {
+      if (++sequence === 3) controller.abort(new Error('cancel naming'));
+      return `${namespace}:${sequence}`;
+    });
+    const conversationId = 'current';
+    const metadata = { conversationId, kind: 'metadataPatch' as const, timestamp: 1, originNodeId: 'phone' };
+    await storage.appendLocalEvent({ ...metadata, eventId: `metadata:create:${conversationId}`, patch: { title: 'New', executionPeerId: 'phone' } });
+    const tool = createMobileToolRegistry(storage, 'phone').getTool('updateConversationIdentity') as ConversationTool['execute'];
+    const update = (input: Record<string, unknown>) => tool(input, { conversationId, signal: controller.signal });
+    await expect(update({ title: 'Other', conversationId: 'other' })).rejects.toThrow();
+    await expect(update({})).rejects.toThrow();
+    await expect(update({ title: '  ' })).rejects.toThrow();
+    await expect(update({ title: 'First\nignored', shortName: '1234567890123' })).resolves.toEqual({
+      result: { updated: { title: 'First', shortName: '12345678901…' }, protectedFields: [] },
+    });
+    await storage.appendLocalEvent({ ...metadata, eventId: 'manual', patch: { shortName: 'Mine' } });
+    await expect(update({ title: 'Second', shortName: 'New' })).resolves.toEqual({ result: { updated: { title: 'Second' }, protectedFields: ['shortName'] } });
+    await expect(update({ title: 'Second' })).resolves.toEqual({ result: { updated: {}, protectedFields: [] } });
+    await expect(update({ title: 'Cancelled' })).rejects.toThrow('cancel naming');
+    await expect(update({ title: 'Already cancelled' })).rejects.toThrow('cancel naming');
+    expect(await storage.getConversationMeta(conversationId)).toMatchObject({ title: 'Second', shortName: 'Mine' });
+    expect((await storage.getConversationEventPage(conversationId, { direction: 'forward', limit: 100 })).items).toHaveLength(4);
+  });
+
+  it.each(['code-assistant', 'frontend-ui-ux', 'git-master', 'playwright'])('discovers host and MJS tools for %s without a static tool list', async persona => {
+    installMobileCrypto();
+    const database = testDatabase();
+    const storage = new MobileAgentStorage(() => Promise.resolve(database));
+    const service = new MobileAgentLoopService({ name: 'test-provider', chat: jest.fn() }, 'phone', storage);
+    try {
+      await storage.appendLocalEvent({
+        conversationId: persona,
+        kind: 'metadataPatch',
+        eventId: `metadata:create:${persona}`,
+        timestamp: 1,
+        originNodeId: 'phone',
+        patch: { definitionId: `memeloop:${persona}`, title: 'New' },
+      });
+      const signal = new AbortController().signal;
+      const options = await readConversationOptions(storage, persona, signal, () => Promise.resolve(service));
+      expect(options.tools).toEqual(expect.arrayContaining(['updateConversationIdentity', 'conversation_readMessages', 'spawnAgent']));
+      const preview = await service.preparePromptPreview(persona, 'test', signal);
+      expect(preview.prepared.request.tools?.map(tool => tool.name)).toEqual(['runToolScript']);
+    } finally {
+      await service.shutdown();
+    }
+  });
+
+  it('migrates tool opt-outs, isolates conversations and filters both native and script tool catalogs', async () => {
+    installMobileCrypto();
+    const database = testDatabase();
+    const storage = new MobileAgentStorage(() => Promise.resolve(database));
+    const definitionId = 'minimal-persona';
+    const conversationId = 'limited';
+    const signal = new AbortController().signal;
+    const requests: PortableLlmRequest[] = [];
+    const provider: ILLMProvider = {
+      name: 'test-provider',
+      async *chat(request) {
+        await Promise.resolve();
+        requests.push(request);
+        if (requests.length === 1 || requests.length === 3) {
+          yield {
+            type: 'tool-call',
+            toolCallId: `discover-${requests.length}`,
+            toolName: 'runToolScript',
+            input: {
+              source: `export default async ({tools}) => {
+                const names = (await tools.list()).map(tool => tool.name);
+                const matches = await tools.search('conversation_readMessages');
+                const details = await tools.describe('conversation_readMessages');
+                await tools.call('conversation_readMessages', {conversationId: 'limited', tail: 1});
+                let identity;
+                try {
+                  identity = await tools.call('updateConversationIdentity', {title: 'Do not overwrite', shortName: '「小助手」'});
+                } catch (error) {
+                  identity = error.message;
+                }
+                return { names, found: matches.map(tool => tool.name), described: details.name, identity };
+              }`,
+            },
+          };
+          yield { type: 'finish', finishReason: 'tool-calls' };
+          return;
+        }
+        yield { type: 'text-delta', id: 'answer', text: 'done' };
+        yield { type: 'finish', finishReason: 'stop' };
+      },
+    };
+    let sequence = 0;
+    const service = new MobileAgentLoopService(provider, 'phone', storage, namespace => `${namespace}-${++sequence}`);
+    // Execute the generated Worker program with the WebView's JSON boundary, without a device.
+    type Discovery = { names: string[]; found: string[]; described: string; identity: unknown };
+    const results: Discovery[] = [];
+    let worker: { onmessage?: (event: { data: unknown }) => Promise<void>; postMessage: (message: { type: string; value?: Discovery }) => void };
+    scriptWorkers.connect(command => {
+      if ('program' in command) {
+        worker = {
+          postMessage(message) {
+            if (message.type === 'result' && message.value) results.push(message.value);
+            scriptWorkers.receive(JSON.stringify({ id: command.id, message }));
+          },
+        };
+        runInNewContext(command.program, worker);
+      } else if ('message' in command) {
+        void worker.onmessage!({ data: JSON.parse(JSON.stringify(command.message)) as unknown });
+      }
+    });
+    try {
+      for (const id of [conversationId, 'unrestricted']) {
+        await storage.appendLocalEvent({
+          conversationId: id,
+          kind: 'metadataPatch',
+          eventId: `start-${id}`,
+          timestamp: 1,
+          originNodeId: 'phone',
+          patch: {
+            definitionId,
+            title: 'New',
+            ...(id === conversationId && {
+              instanceDelta: {
+                agentFrameworkID: 'agent-tool-loop',
+                agentFrameworkConfig: { plugins: [{ toolId: 'fullReplacement' }, { toolId: 'conversation_send', enabled: false }], workflowInputs: { scope: 'test' } },
+              },
+            }),
+          },
+        });
+      }
+      // The workflow supplies its defaults; the persona declares no tools, agentTools or plugins.
+      await database.runAsync('INSERT INTO definitions (id, definitionJson) VALUES (?, ?)', [
+        definitionId,
+        JSON.stringify({
+          id: definitionId,
+          name: 'Minimal',
+          description: 'Workflow defaults',
+          systemPrompt: 'Keep this prompt',
+          loopId: 'agent-tool-loop',
+          scriptReference: { kind: 'builtin', id: 'builtin:agent-tool-loop/default' },
+        }),
+      ]);
+      const options = await readConversationOptions(storage, conversationId, signal, () => Promise.resolve(service));
+      expect(options.tools).toEqual(expect.arrayContaining(['conversation_send', 'conversation_readMessages', 'updateAvatar', 'spawnAgent']));
+      expect(options.tools).not.toContain('generateImage');
+      expect(options.disabledTools).toEqual(['conversation_send']);
+      const disabledTools = [...options.disabledTools, 'updateAvatar'];
+      await saveConversationOptions(storage, { ...options, title: ' Manual ', disabledTools }, 'phone', 'edit');
+      const meta = await storage.getConversationMeta(conversationId);
+      expect(meta?.disabledTools).toEqual(disabledTools);
+      expect(meta?.instanceDelta?.agentFrameworkConfig).not.toHaveProperty('disabledTools');
+      const preview = await service.preparePromptPreview(conversationId, 'test', signal);
+      expect(preview.definition.agentFrameworkConfig).toMatchObject({ workflowInputs: { scope: 'test' }, disabledTools });
+      expect(preview.definition.agentFrameworkConfig?.prompts).toMatchObject([{ text: 'Keep this prompt' }]);
+      expect(preview.definition.agentFrameworkConfig?.plugins).not.toContainEqual(expect.objectContaining({ toolId: 'fullReplacement' }));
+      expect(preview.definition).not.toHaveProperty('agentFrameworkID');
+      expect(preview.definition).not.toHaveProperty('agentTools');
+      const names = (request: PortableLlmRequest) => request.tools?.map(tool => tool.name);
+      expect(names(preview.prepared.request)).toEqual(['runToolScript']);
+      expect((await service.sendMessage(conversationId, 'test')).state).toBe('completed');
+      expect(names(requests[0])).toEqual(names(preview.prepared.request));
+      const result = results.at(0);
+      if (!result) throw new Error(`Missing script result: ${JSON.stringify(requests[1]?.messages.at(-1))}`);
+      expect(result).toMatchObject({ found: ['conversation_readMessages'], described: 'conversation_readMessages' });
+      expect(result).toMatchObject({ identity: { updated: { shortName: '小助手' }, protectedFields: ['title'] } });
+      expect(result.names).toContain('updateConversationIdentity');
+      expect(result.names).toContain('conversation_readMessages');
+      for (const id of disabledTools) {
+        expect(result.names).not.toContain(id);
+        expect(names(requests[0])).not.toContain(id);
+      }
+      expect(JSON.stringify(requests[1].messages)).toContain('described');
+      expect(scriptWorkers.running()).toBe(false);
+      expect(await storage.getConversationMeta(conversationId)).toMatchObject({ title: 'Manual', shortName: '小助手' });
+      expect(await storage.getConversationMeta('unrestricted')).not.toHaveProperty('shortName');
+      const other = await service.preparePromptPreview('unrestricted', 'test', signal);
+      expect(other.definition).not.toHaveProperty('agentFrameworkConfig.disabledTools');
+      expect(other.definition.agentTools?.filter(tool => tool.enabled === false) ?? []).toEqual([]);
+      const enabled = await readConversationOptions(storage, conversationId, signal, () => Promise.resolve(service));
+      await saveConversationOptions(storage, { ...enabled, disabledTools: ['updateConversationIdentity'] }, 'phone', 'disable-identity');
+      expect((await service.sendMessage(conversationId, 'disabled')).state).toBe('completed');
+      const disabled = results.at(1);
+      if (!disabled) throw new Error(`Missing second script result: ${JSON.stringify(requests[3]?.messages.at(-1))}`);
+      expect(disabled.names).not.toContain('updateConversationIdentity');
+      expect(disabled.identity).toBe('Unknown script tool: updateConversationIdentity');
+      const latest = await readConversationOptions(storage, conversationId, signal, () => Promise.resolve(service));
+      await saveConversationOptions(storage, { ...latest, disabledTools: ['runToolScript', 'updateConversationIdentity'] }, 'phone', 'native');
+      const native = await service.preparePromptPreview(conversationId, 'test', signal);
+      expect(names(native.prepared.request)).not.toContain('runToolScript');
+      expect(names(native.prepared.request)).not.toContain('updateConversationIdentity');
+      expect(names(native.prepared.request)).toEqual(expect.arrayContaining(disabledTools));
+      await storage.appendLocalEvent({ kind: 'metadataPatch', conversationId, originNodeId: 'desktop', timestamp: 2, eventId: 'remote-clear', patch: { disabledTools: [] } });
+      const cleared = await service.preparePromptPreview(conversationId, 'test', signal);
+      expect(names(cleared.prepared.request)).toEqual(['runToolScript']);
+      expect(cleared.definition.agentFrameworkConfig?.disabledTools).toEqual([]);
+    } finally {
+      scriptWorkers.disconnect();
+      await service.shutdown();
+    }
+  });
+
+  it('discloses native tools on the very next model request after WebView Worker creation fails, without replaying the script', async () => {
+    installMobileCrypto();
+    const database = testDatabase();
+    const storage = new MobileAgentStorage(() => Promise.resolve(database));
+    const conversationId = 'webview-worker-disabled';
+    const instanceDelta = { agentFrameworkConfig: { disabledTools: ['conversation_send'] } };
+    await storage.appendLocalEvent({
+      conversationId,
+      kind: 'metadataPatch',
+      eventId: `metadata:create:${conversationId}`,
+      timestamp: 1,
+      originNodeId: 'phone',
+      patch: { definitionId: 'memeloop:general-assistant', title: 'New', instanceDelta },
+    });
+    const requests: PortableLlmRequest[] = [];
+    const provider: ILLMProvider = {
+      name: 'test-provider',
+      async *chat(request) {
+        await Promise.resolve();
+        requests.push(request);
+        if (requests.length === 1) {
+          yield {
+            type: 'tool-call',
+            toolName: 'runToolScript',
+            toolCallId: 'try-once',
+            input: { source: `export default ({tools}) => tools.call('updateConversationIdentity', {title: 'Never replay'})` },
+          };
+          yield { type: 'finish', finishReason: 'tool-calls' };
+          return;
+        }
+        yield { type: 'text-delta', id: 'answer', text: 'done' };
+        yield { type: 'finish', finishReason: 'stop' };
+      },
+    };
+    const service = new MobileAgentLoopService(provider, 'phone', storage);
+    // Run the actual bridge without a Worker global, like a WebView that lacks Worker support.
+    const host = { ReactNativeWebView: { postMessage: scriptWorkers.receive.bind(scriptWorkers) } };
+    const url = { createObjectURL: jest.fn(() => 'blob:worker'), revokeObjectURL: jest.fn() };
+    const program = scriptWorkerHostSource.html.split('<script>')[1].split('</script>')[0];
+    const receive = runInNewContext(`${program}\nwindow.receive`, { window: host, URL: url, Blob }) as Parameters<typeof scriptWorkers.connect>[0];
+    const names = (request: PortableLlmRequest) => request.tools?.map(tool => tool.name);
+    const preview = async () => names((await service.preparePromptPreview(conversationId, 'test', new AbortController().signal)).prepared.request);
+    const unsubscribe = scriptWorkers.subscribe(() => {
+      if (scriptWorkers.running()) scriptWorkers.connect(receive);
+    });
+    try {
+      expect(await preview()).toEqual(['runToolScript']);
+      expect(url.createObjectURL).not.toHaveBeenCalled();
+      expect((await service.sendMessage(conversationId, 'test')).state).toBe('completed');
+      expect(requests).toHaveLength(2);
+      expect(names(requests[0])).toEqual(['runToolScript']);
+      expect(JSON.stringify(requests[1].messages)).toContain('Worker is not defined');
+      expect(names(requests[1])).toEqual(expect.arrayContaining(['conversation_readMessages', 'updateAvatar']));
+      expect(names(requests[1])).not.toContain('runToolScript');
+      expect(names(requests[1])).not.toContain('conversation_send');
+      expect(await preview()).toEqual(names(requests[1]));
+      expect(await storage.getConversationMeta(conversationId)).toMatchObject({ title: 'New', instanceDelta });
+      expect(url.createObjectURL).toHaveBeenCalledTimes(1);
+      expect(url.revokeObjectURL).toHaveBeenCalledTimes(1);
+      expect(scriptWorkers.running()).toBe(false);
+    } finally {
+      unsubscribe();
+      scriptWorkers.disconnect();
+      await service.shutdown();
+    }
+  });
+
+  it('distinguishes WebView load failure from script errors, cancellation and host teardown', async () => {
+    const session = createMobileScriptWorkerSession();
+    const start = (signal?: AbortSignal) => runScript({ script: 'export default () => 1', createWorker: session.createWorker, signal });
+    try {
+      const failed = start();
+      scriptWorkers.connect(command => {
+        if ('program' in command) scriptWorkers.receive(JSON.stringify({ id: command.id, message: { type: 'error', message: 'Worker is not defined' } }));
+      });
+      await expect(failed).rejects.toThrow('Worker is not defined');
+      expect(session.available()).toBe(true);
+      scriptWorkers.disconnect();
+      const controller = new AbortController();
+      const cancelled = start(controller.signal);
+      controller.abort(new Error('cancelled'));
+      await expect(cancelled).rejects.toThrow('cancelled');
+      expect(session.available()).toBe(true);
+      const stopped = start();
+      scriptWorkers.disconnect();
+      await expect(stopped).rejects.toThrow('host stopped');
+      expect(session.available()).toBe(true);
+      const unavailable = start();
+      scriptWorkers.loadFailed();
+      await expect(unavailable).rejects.toThrow('host failed to load');
+      expect(session.available()).toBe(false);
+      expect(createMobileScriptWorkerSession().available()).toBe(true);
+      expect(scriptWorkers.running()).toBe(false);
+    } finally {
+      scriptWorkers.disconnect();
+    }
+  });
+
   it('sends, executes a tool round and atomically retries with Expo crypto only', async () => {
     const originalCrypto = Object.getOwnPropertyDescriptor(globalThis, 'crypto');
     Object.defineProperty(globalThis, 'crypto', {
@@ -800,6 +1120,7 @@ describe('Mobile real MemeLoop runtime without WebCrypto', () => {
           definitionId: 'memeloop:general-assistant',
           isUserInitiated: true,
           title: 'Real runtime',
+          instanceDelta: { agentFrameworkConfig: { disabledTools: ['runToolScript'] } },
         },
         timestamp: 1,
       });
