@@ -3,7 +3,7 @@ import { StyleSheet, View } from 'react-native';
 import { WebView } from 'react-native-webview';
 import { scriptWorkers } from './scriptWorkers';
 
-const source = {
+export const scriptWorkerHostSource = {
   html: `<!doctype html><meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; worker-src blob:">
 <script>
 const workers = new Map();
@@ -12,16 +12,21 @@ window.receive = ({id, program, message, terminate}) => {
   try {
     if (program) {
       const url = URL.createObjectURL(new Blob([program], {type: 'text/javascript'}));
-      const worker = new Worker(url);
-      URL.revokeObjectURL(url);
+      let worker;
+      try {
+        worker = new Worker(url);
+      } finally {
+        URL.revokeObjectURL(url);
+      }
       workers.set(id, worker);
       worker.onmessage = event => send({id, message: event.data});
-      worker.onerror = event => send({id, error: event.message});
+      // A failed script resource load emits a plain Event, unlike a script exception (ErrorEvent).
+      worker.onerror = event => send({id, error: event.message || 'Worker failed to load', startupFailed: !(event instanceof ErrorEvent)});
     } else if (terminate) {
       workers.get(id)?.terminate();
       workers.delete(id);
     } else workers.get(id).postMessage(message);
-  } catch (error) { send({id, error: error.message}); }
+  } catch (error) { send({id, error: String(error.message || error), startupFailed: !!program}); }
 };
 </script>`,
 };
@@ -35,7 +40,7 @@ function WorkerView() {
     <View pointerEvents='none' style={styles.host} importantForAccessibility='no-hide-descendants'>
       <WebView
         ref={reference}
-        source={source}
+        source={scriptWorkerHostSource}
         originWhitelist={['*']}
         onLoad={() => {
           scriptWorkers.connect(command => reference.current?.injectJavaScript(`window.receive(${JSON.stringify(command)});true;`));
@@ -43,7 +48,7 @@ function WorkerView() {
         onMessage={event => {
           scriptWorkers.receive(event.nativeEvent.data);
         }}
-        onError={scriptWorkers.disconnect}
+        onError={scriptWorkers.loadFailed}
         onRenderProcessGone={scriptWorkers.disconnect}
         onContentProcessDidTerminate={scriptWorkers.disconnect}
       />

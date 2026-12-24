@@ -394,8 +394,20 @@ describe('MobileAgentStorage', () => {
     ]);
     await expect(second.listConversationsPage({ limit: 20, maxBytes: 256 * 1024 })).resolves.toMatchObject({
       reset: false,
-      items: [expect.objectContaining({ conversationId: 'conversation-1', messageCount: 2, originClock: 2, title: 'Plan a game' })],
+      items: [expect.objectContaining({ conversationId: 'conversation-1', messageCount: 2, originClock: 2, title: 'Mobile conversation' })],
     });
+  });
+
+  it('does not turn private user text into a title on tail insert or projection rebuild', async () => {
+    const current = storage();
+    await current.insertMessagesIfAbsent([message('user', 1, 'Private first line')]);
+    const meta = await current.getConversationMeta('conversation-1');
+    expect(meta).toMatchObject({ title: 'Mobile conversation', lastMessagePreview: 'Private first line' });
+    await current.upsertConversationMetadata({ ...meta!, title: '' });
+    expect((await current.getConversationMeta('conversation-1'))?.title).toBe('');
+    await current.upsertConversationMetadata({ ...meta!, title: 'Manual' });
+    await current.insertMessagesIfAbsent([message('assistant', 2)]);
+    expect((await current.getConversationMeta('conversation-1'))?.title).toBe('Manual');
   });
 
   it('keeps resident and timeline projections valid at UTF-16 surrogate boundaries', async () => {

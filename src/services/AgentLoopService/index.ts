@@ -10,7 +10,6 @@ import type {
   ConversationInboxCoordinator,
   ConversationModelParameters,
   ILLMProvider,
-  IToolRegistry,
   MemeLoopRunHandle,
   MemeLoopRuntime,
   MemeLoopRuntimeUpdate,
@@ -33,13 +32,15 @@ import {
   resolveAgentModelRoute,
   sameModelSelection,
 } from 'memeloop/mobile';
-import { createMobileScriptWorker } from './scriptWorkers';
+import { createMobileScriptWorkerSession } from './scriptWorkers';
 
 import { type MobileAgentStorage, mobileAgentStorage } from '../AgentStorageService';
 import { mobileSha256Hex } from '../MobileCryptoService';
 import { createSecureDurableId, type DurableIdFactory } from '../SecureIdService';
 import { initializeMobileGoalLifecycle } from './goalLifecycle';
+import { createMobileToolRegistry } from './mobileTools';
 import { createMobileModelRegistry, type MobileModelRegistry, resolveMobileCatalogModel } from './modelRoutes';
+import { mobileInstanceDelta, resolveMobilePersona } from './persona';
 import { promptAtPath } from './promptSource';
 
 export interface SendMessageResult {
@@ -89,21 +90,6 @@ export function observeActiveMobileAgentMessages(
   return () => {
     listeners.delete(listener);
     if (listeners.size === 0) activeMessageObservers.delete(conversationId);
-  };
-}
-
-function createStubToolRegistry(): IToolRegistry {
-  const tools = new Map<string, unknown>();
-  return {
-    registerTool(id, implementation) {
-      tools.set(id, implementation);
-    },
-    getTool(id) {
-      return tools.get(id);
-    },
-    listTools() {
-      return [...tools.keys()];
-    },
   };
 }
 
@@ -196,8 +182,9 @@ export class MobileAgentLoopService {
         console.warn('[MobileAgentLoop] Goal continuation failed', error);
       },
     });
+    const scriptWorker = createMobileScriptWorkerSession();
     const context: AgentFrameworkContext = {
-      createScriptWorker: createMobileScriptWorker,
+      createScriptWorker: scriptWorker.createWorker,
       onModelRequest: this.recent.capture,
       imageTools: createAttachmentImageToolHost({
         storage: () => storage,
@@ -257,7 +244,7 @@ export class MobileAgentLoopService {
         return resolveAgentModelRoute(registry, context.defaultModelConfig);
       },
       modelProviderRegistry: modelProviderRegistry ?? createMobileModelRegistry(modelRoute ? [{ provider: llmProvider, route: modelRoute }] : []),
-      tools: createStubToolRegistry(),
+      tools: createMobileToolRegistry(storage, this.localNodeId),
       promptPlugins: new Map(),
       logger: {
         debug() {},
@@ -286,8 +273,7 @@ export class MobileAgentLoopService {
         const definition = getBuiltinLoopProfiles().find(candidate => candidate.id === definitionId) ??
           await storage.getAgentDefinition(definitionId);
         if (!definition) return null;
-        const resolvedDefinition = { ...definition, systemPrompt: definition.systemPrompt ?? '', tools: definition.tools ?? [], version: definition.version ?? '1' };
-        if (!options?.conversationId) return resolvedDefinition;
+        if (!options?.conversationId) return resolveMobilePersona(definition);
         const metadata = await storage.getConversationMeta(options.conversationId);
         if (metadata?.lifecycle && metadata.lifecycle.state !== 'active') return null;
         options.signal?.throwIfAborted();
@@ -296,11 +282,8 @@ export class MobileAgentLoopService {
         const modelConfig = delta?.modelConfig ?? definition.modelConfig ?? context.defaultModelConfig;
         if (modelConfig !== undefined) assertAgentModelConfig(modelConfig);
         return {
-          ...resolvedDefinition,
+          ...resolveMobilePersona(definition, delta, scriptWorker.available() ? [] : ['runToolScript']),
           ...(modelConfig ? { modelConfig } : {}),
-          ...(delta?.agentFrameworkConfig
-            ? { agentFrameworkConfig: { prompts: [], plugins: [], ...definition.agentFrameworkConfig, ...delta.agentFrameworkConfig } }
-            : {}),
         };
       },
       resolveAgentRuntimeView: async (conversationId, messages) => {
@@ -368,6 +351,10 @@ export class MobileAgentLoopService {
     return this.runtime.preparePromptPreview({ conversationId, inputText, signal });
   }
 
+  public getConversationToolGroups(conversationId: string): Promise<string[]> {
+    return this.runtime.getConversationToolGroups(conversationId);
+  }
+
   public getLatestModelRequest(conversationId: string) {
     return this.isShuttingDown() ? undefined : this.recent.get(conversationId);
   }
@@ -378,9 +365,9 @@ export class MobileAgentLoopService {
     if (!definition || meta?.definitionId !== definitionId || (meta.lifecycle && meta.lifecycle.state !== 'active') || this.isShuttingDown()) {
       throw new Error('conversation_definition_changed');
     }
-    const config = meta.instanceDelta?.agentFrameworkConfig;
-    if (config !== undefined && (!config || typeof config !== 'object' || Array.isArray(config))) throw new Error('invalid_prompt_config');
-    const current = config && 'prompts' in config ? config.prompts : definition.agentFrameworkConfig?.prompts;
+    const delta = mobileInstanceDelta(meta.instanceDelta);
+    const config = delta.agentFrameworkConfig;
+    const current = resolveMobilePersona(definition, delta).agentFrameworkConfig?.prompts;
     if (JSON.stringify(current) !== JSON.stringify(prompts)) throw new Error('prompt_source_changed');
     const updated = structuredClone(prompts);
     const node = promptAtPath(updated, path);
@@ -392,7 +379,7 @@ export class MobileAgentLoopService {
       eventId: this.idFactory('prompt-source'),
       originNodeId: this.localNodeId,
       timestamp: Date.now(),
-      patch: { instanceDelta: { ...meta.instanceDelta, agentFrameworkConfig: { ...config, prompts: updated } } },
+      patch: { instanceDelta: { ...delta, agentFrameworkConfig: { ...config, prompts: updated } } },
     });
   }
 
@@ -438,7 +425,7 @@ export class MobileAgentLoopService {
       eventId: this.idFactory('model-parameters'),
       originNodeId: this.localNodeId,
       timestamp: Date.now(),
-      patch: { instanceDelta: { ...meta.instanceDelta, modelConfig: selection } },
+      patch: { instanceDelta: { ...mobileInstanceDelta(meta.instanceDelta), modelConfig: selection } },
     });
     return this.getConversationModelParameters(conversationId);
   }

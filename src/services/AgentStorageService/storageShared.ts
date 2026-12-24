@@ -119,7 +119,6 @@ export interface TimelineCheckpointBatch {
 
 export interface ConversationProjection {
   count: number;
-  firstUserContent: string | null;
   firstUserOriginNodeId: string | null;
   lastContent: string | null;
   lastLamportClock: number | null;

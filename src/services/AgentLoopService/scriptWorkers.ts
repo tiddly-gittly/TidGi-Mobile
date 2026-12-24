@@ -1,8 +1,10 @@
 import type { ScriptMessage, ScriptWorkerFactory } from 'memeloop/scripts';
 
 type Command = { id: number; program: string } | { id: number; message: unknown } | { id: number; terminate: true };
-type Response = { id: number; message: ScriptMessage } | { id: number; error: string };
+type Response = { id: number; message: ScriptMessage } | { id: number; error: string; startupFailed?: boolean };
 type Send = (command: Command) => void;
+
+class WorkerStartupError extends Error {}
 
 // The WebView is mounted only while there are active scripts. Each script has its own Worker.
 let sequence = 0;
@@ -42,6 +44,17 @@ export const createMobileScriptWorker: ScriptWorkerFactory = (program, receive, 
   };
 };
 
+/** Keep the injected bridge until its actual WebView reports a startup failure. Never replay a script. */
+export function createMobileScriptWorkerSession() {
+  let available = true;
+  const createWorker: ScriptWorkerFactory = (program, receive, fail) =>
+    createMobileScriptWorker(program, receive, error => {
+      if (error instanceof WorkerStartupError) available = false;
+      fail(error);
+    });
+  return { createWorker, available: () => available };
+}
+
 export const scriptWorkers = {
   subscribe: (notify: () => void) => {
     observers.add(notify);
@@ -56,10 +69,14 @@ export const scriptWorkers = {
     send = undefined;
     for (const worker of active.values()) worker.fail(new Error('Script worker host stopped'));
   },
+  loadFailed: () => {
+    send = undefined;
+    for (const worker of active.values()) worker.fail(new WorkerStartupError('Script worker host failed to load'));
+  },
   receive(data: string) {
     const reply = JSON.parse(data) as Response;
     const worker = active.get(reply.id);
-    if ('error' in reply) worker?.fail(new Error(reply.error));
+    if ('error' in reply) worker?.fail(reply.startupFailed ? new WorkerStartupError(reply.error) : new Error(reply.error));
     else worker?.receive(reply.message);
   },
 };

@@ -1,0 +1,7 @@
+Choose a persona for a new chat. Rename a chat or toggle its tools in Conversation settings. Tools you previously turned off stay off.
+
+The first message no longer becomes the title. The assistant can set a title or short name without replacing names you chose.
+
+Compare the next and last requests in Prompt preview.
+
+If the script worker cannot start, the next model request offers tools directly without replaying the failed script.
