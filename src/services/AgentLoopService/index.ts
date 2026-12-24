@@ -604,7 +604,13 @@ export class MobileAgentLoopService {
     );
   }
 
-  public async continueConversation(conversationId: string, requestId: string, signal?: AbortSignal, modelConfig?: AgentModelConfig): Promise<SendMessageResult> {
+  public async continueConversation(
+    conversationId: string,
+    requestId: string,
+    signal?: AbortSignal,
+    modelConfig?: AgentModelConfig,
+    onAccepted?: () => void,
+  ): Promise<SendMessageResult> {
     signal?.throwIfAborted();
     const page = await this.storage.getMessagePage(conversationId, { limit: 1, maxBytes: 256 * 1024 });
     if (page.reset || !page.items.length) throw new Error('conversation_continue_unavailable');
@@ -614,6 +620,7 @@ export class MobileAgentLoopService {
       requestId,
       () => this.runtime.continueConversation({ conversationId, requestId, requestPeerId: this.localNodeId, ...(modelConfig && { modelConfig }) }),
       signal,
+      onAccepted,
     );
   }
 
@@ -621,6 +628,7 @@ export class MobileAgentLoopService {
     conversationId: string,
     options: RetryMessageOptions,
     signal?: AbortSignal,
+    onAccepted?: () => void,
   ): Promise<SendMessageResult> {
     if (
       conversationId.trim() === '' ||
@@ -643,6 +651,7 @@ export class MobileAgentLoopService {
           requestPeerId: this.localNodeId,
         })).handle,
       signal,
+      onAccepted,
     );
   }
 
