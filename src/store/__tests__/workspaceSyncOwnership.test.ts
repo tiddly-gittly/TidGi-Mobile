@@ -52,6 +52,19 @@ describe('sub-wiki synchronization ownership', () => {
     expect(child.syncedServers).toEqual([]);
   });
 
+  it('records a paired pull only for its original binding and keeps the upload timestamp separate', () => {
+    const source = { peerId: 'desktop', workspaceId: 'project' };
+    const { update, recordPairedPull } = useWorkspaceStore.getState();
+    update('main', { remoteSource: source, syncedServers: [{ serverID: 'server', lastSync: 7, syncActive: false }] });
+    recordPairedPull('main', source);
+    const current = () => useWorkspaceStore.getState().workspaces[0] as IWikiWorkspace;
+    expect(current().remoteSource?.lastPullAt).toBeGreaterThan(7);
+    expect(current().syncedServers[0].lastSync).toBe(7);
+    update('main', { remoteSource: { ...source, peerId: 'another' } });
+    recordPairedPull('main', source);
+    expect(current().remoteSource?.lastPullAt).toBeUndefined();
+  });
+
   it('routes active state to the main workspace', () => {
     useWorkspaceStore.getState().addServer('main', 'desktop');
     useWorkspaceStore.getState().setServerActive('child', 'desktop', false);

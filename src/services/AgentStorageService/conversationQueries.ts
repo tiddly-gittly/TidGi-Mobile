@@ -49,6 +49,14 @@ export class MobileConversationQueries {
       }
       const filters: string[] = [];
       const filterParameters: SqlValue[] = [];
+      if (options.query?.scope !== 'sync') {
+        filters.push("COALESCE(json_extract(metadataJson, '$.lifecycle.state'), 'active') = ?");
+        filterParameters.push(options.query?.scope ?? 'active');
+      }
+      if (options.query?.conversationIds !== undefined) {
+        filters.push('conversationId IN (SELECT value FROM json_each(?))');
+        filterParameters.push(strictJson(options.query.conversationIds));
+      }
       if (options.query?.definitionId !== undefined) {
         filters.push("json_extract(metadataJson, '$.definitionId') = ?");
         filterParameters.push(options.query.definitionId);

@@ -19,6 +19,31 @@ function expectCanonicalAbsentCursors(value: unknown): void {
 }
 
 describe('mobile shared session boundary', () => {
+  it('publishes a committed workflow change to the same session without creating an agent', async () => {
+    const switchConversationWorkflow = jest.fn().mockResolvedValue(undefined);
+    const clients = createMobileAgentSessionClients({
+      switchConversationWorkflow,
+      getConversationMeta: () => Promise.resolve({ definitionId: 'two', lastMessageTimestamp: 1 }),
+      getAgentDefinition: () => Promise.resolve({ id: 'two', name: 'Next' }),
+    } as unknown as MobileAgentStorage, createExecutor());
+    const changed = jest.fn();
+    const unsubscribe = clients.instanceClient.subscribeToUpdates('conversation', changed);
+    await clients.switchWorkflow('conversation', 'phone', 'one', 'two');
+    expect(switchConversationWorkflow).toHaveBeenCalledWith('conversation', 'phone', 'one', 'two');
+    expect(changed).toHaveBeenCalledWith({ agentDefId: 'two', name: 'Next' });
+    unsubscribe();
+  });
+
+  it('rejects workflow changes on a remote target before writing local metadata', async () => {
+    const switchConversationWorkflow = jest.fn();
+    const clients = createMobileAgentSessionClients({ switchConversationWorkflow } as unknown as MobileAgentStorage, {
+      ...createExecutor(),
+      isRemote: () => true,
+    });
+    await expect(clients.switchWorkflow('conversation', 'phone', 'one', 'two')).rejects.toThrow('mobile_remote_workflow_switch_unavailable');
+    expect(switchConversationWorkflow).not.toHaveBeenCalled();
+  });
+
   it('opens synced remote-only history offline and sends on the same session after reconnecting', async () => {
     const executor = createExecutor();
     const target = { agentId: 'synced-main', conversationId: 'synced-main' };

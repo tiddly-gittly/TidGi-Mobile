@@ -1,0 +1,185 @@
+import type { AgentDeviceRpcClient } from 'memeloop/mobile';
+import { PromptPreviewAuditSessionStore } from 'memeloop/mobile';
+import React from 'react';
+import { getActiveMobileAgentLoopService, type MobileAgentLoopService } from '../../../services/AgentLoopService';
+import { ConversationSettings } from '../ConversationSettings';
+
+jest.mock('expo-crypto', () => ({ randomUUID: () => jest.requireActual<typeof import('node:crypto')>('node:crypto').randomUUID() }));
+jest.mock('react-i18next', () => ({ useTranslation: () => ({ t: (key: string) => key }) }));
+jest.mock('react-native', () => ({ Modal: 'Modal', View: 'View', ScrollView: 'ScrollView', StyleSheet: { create: (styles: unknown) => styles } }));
+jest.mock('react-native-paper', () => ({
+  Appbar: { Header: 'Header', BackAction: 'Back', Content: 'Title' },
+  ActivityIndicator: 'Busy',
+  Button: 'Button',
+  Text: 'Text',
+  TextInput: 'TextInput',
+  useTheme: () => ({ colors: {} }),
+}));
+jest.mock('@memeloop/react-ui/native', () => ({ NativePromptExecutionInspector: 'Inspector' }));
+jest.mock('../../../services/AgentLoopService', () => ({ getActiveMobileAgentLoopService: jest.fn() }));
+jest.mock('../../../services/AgentLoopService/modelRoutes', () => ({}));
+jest.mock('../../../services/AgentStorageService', () => ({}));
+
+interface Node {
+  props: {
+    onPress(): void;
+    onFieldSelect?: (path: string[]) => void;
+    onChangeText(text: string): void;
+    value?: string;
+    children?: string;
+    audit: ReturnType<PromptPreviewAuditSessionStore['createSession']>;
+  };
+}
+interface Renderer {
+  root: {
+    findByProps(props: { testID: string }): Node;
+    findAllByType(type: string): Node[];
+  };
+  unmount(): void;
+}
+const { create, act } = jest.requireActual<{
+  create: (element: React.ReactElement) => Renderer;
+  act: (callback: () => Promise<void>) => Promise<void>;
+}>(require.resolve('react-test-renderer', { paths: [require.resolve('jest-expo/package.json')] }));
+
+const prompts = [{ id: 'root', children: [{ id: 'nested', role: 'system', text: 'original' }] }];
+function snapshot(text: string) {
+  return {
+    request: {
+      providerId: 'test',
+      logicalModelId: 'model',
+      wireModelId: 'wire',
+      apiMode: 'responses' as const,
+      messages: [{ role: 'system' as const, content: text }],
+    },
+    provenance: [{ source: 'prompt' as const, promptPath: [{ id: 'root' }] }],
+  };
+}
+const next = { definitionId: 'definition', definition: { agentFrameworkConfig: { prompts } }, prepared: snapshot('next') };
+let view: Renderer;
+const control = (testID: string) => view.root.findByProps({ testID }).props;
+const inspector = () => view.root.findAllByType('Inspector')[0]?.props;
+const flush = (action: () => void) =>
+  act(async () => {
+    action();
+    await Promise.resolve();
+  });
+const open = (getLoopService: () => Promise<MobileAgentLoopService>, client?: AgentDeviceRpcClient, draft?: string) =>
+  flush(() => {
+    view = create(
+      <ConversationSettings
+        mode='prompt'
+        draft={draft}
+        localPeerId='phone'
+        conversationId='conversation'
+        getLoopService={getLoopService}
+        client={client}
+        onClose={jest.fn()}
+      />,
+    );
+  });
+const press = (id: string) =>
+  flush(() => {
+    control(id).onPress();
+  });
+beforeEach(() => {
+  (globalThis as Record<string, unknown>).IS_REACT_ACT_ENVIRONMENT = true;
+  jest.resetAllMocks();
+  // Node's native clone returns foreign-realm prototypes in Jest. These fixtures
+  // contain only JSON; keep them in the same realm as Core's request validator.
+  jest.spyOn(globalThis, 'structuredClone').mockImplementation(<T,>(value: T) => JSON.parse(JSON.stringify(value)) as T);
+});
+afterEach(async () => {
+  await flush(() => {
+    view.unmount();
+  });
+  jest.restoreAllMocks();
+});
+
+it('opens valid audit sessions, releases them on switching and never reconfigures the runtime for history', async () => {
+  const release = jest.spyOn(PromptPreviewAuditSessionStore.prototype, 'release');
+  const getLatestModelRequest = jest.fn(() => snapshot('sent'));
+  const preparePromptPreview = jest.fn().mockResolvedValue(next);
+  const service = { preparePromptPreview, getLatestModelRequest } as unknown as MobileAgentLoopService;
+  jest.mocked(getActiveMobileAgentLoopService).mockReturnValue(service);
+  const getService = jest.fn().mockResolvedValue(service);
+  await open(getService, undefined, '  pending draft  ');
+  expect(preparePromptPreview).toHaveBeenCalledWith('conversation', '  pending draft  ', expect.any(AbortSignal));
+  const first = inspector().audit;
+  expect(first.initialPage.items[0].preview).toBe('next');
+  expect(view.root.findAllByType('Text').map(node => node.props.children)).toContain('AgentChat.Preview.NextDescription');
+  expect(first.sessionId).not.toContain(':');
+  expect(first.revision).not.toContain(':');
+  await press('prompt-preview-latest');
+  expect(release).toHaveBeenCalledWith({ sessionId: first.sessionId, expectedRevision: first.revision });
+  expect(getLatestModelRequest).toHaveBeenCalledWith('conversation');
+  expect(getService).toHaveBeenCalledTimes(1);
+  expect(inspector().audit.initialPage.items[0].preview).toBe('sent');
+  expect(view.root.findAllByType('Text').map(node => node.props.children)).not.toContain('AgentChat.Preview.NextDescription');
+  expect(inspector().onFieldSelect).toBeUndefined();
+  await press('prompt-preview-next');
+  expect(inspector().audit.sessionId).not.toBe(first.sessionId);
+  expect(release).toHaveBeenCalledTimes(2);
+});
+
+it('keeps the empty-history notice when an older preview finishes late', async () => {
+  let finish!: (result: typeof next) => void;
+  const pending = new Promise<typeof next>(resolve => {
+    finish = resolve;
+  });
+  await open(() => Promise.resolve({ preparePromptPreview: () => pending } as unknown as MobileAgentLoopService));
+  await press('prompt-preview-latest');
+  await flush(() => {
+    finish(next);
+  });
+  expect(control('prompt-preview-no-latest').children).toBe('AgentChat.Preview.NoLatest');
+  expect(inspector()).toBeUndefined();
+});
+
+it('opens the nested source only in the local next preview and refreshes it after saving', async () => {
+  const savePromptSource = jest.fn().mockResolvedValue(undefined);
+  const preparePromptPreview = jest.fn().mockResolvedValue(next);
+  await open(() => Promise.resolve({ savePromptSource, preparePromptPreview } as unknown as MobileAgentLoopService));
+  const path = ['prompts', 'root', 'nested'];
+  await flush(() => {
+    inspector().onFieldSelect!(path);
+  });
+  expect(control('prompt-source-text').value).toBe('original');
+  await flush(() => {
+    control('prompt-source-text').onChangeText('modified');
+  });
+  await press('prompt-source-save');
+  expect(savePromptSource).toHaveBeenCalledWith('conversation', 'definition', prompts, path, 'modified');
+  expect(preparePromptPreview).toHaveBeenCalledTimes(2);
+  expect(inspector()).toBeDefined();
+});
+
+it('asks the selected peer for history and detail, never the local runtime or editor', async () => {
+  let sequence = 0;
+  const store = new PromptPreviewAuditSessionStore({ createSessionId: () => `remote-${++sequence}`, createRevision: () => 'v1' });
+  const prepare = jest.fn(({ source }: { source?: string }) => Promise.resolve(store.createSession(snapshot(source === 'last-request' ? 'remote sent' : 'remote next'))));
+  const release = jest.fn().mockResolvedValue(undefined);
+  const client = {
+    preparePromptPreviewExecutionModelRequest: prepare,
+    releasePromptPreviewAuditSession: release,
+    cancelPromptPreview: jest.fn().mockResolvedValue(undefined),
+  } as unknown as AgentDeviceRpcClient;
+  const getService = jest.fn();
+  await open(getService, client, 'unsent');
+  expect(prepare.mock.calls[0][0]).toHaveProperty('inputText', 'unsent');
+  expect(inspector().audit.initialPage.items[0].preview).toBe('remote next');
+  expect(prepare.mock.calls[0][0]).not.toHaveProperty('source');
+  await press('prompt-preview-latest');
+  expect(prepare.mock.calls[1][0]).toMatchObject({ conversationId: 'conversation', source: 'last-request' });
+  expect(prepare.mock.calls[1][0]).toHaveProperty('requestId', expect.any(String));
+  expect(prepare.mock.calls[1][0]).not.toHaveProperty('inputText');
+  expect(release).toHaveBeenCalledWith({ conversationId: 'conversation', sessionId: 'remote-1', expectedRevision: 'v1' });
+  expect(inspector().audit.initialPage.items[0].preview).toBe('remote sent');
+  expect(inspector().onFieldSelect).toBeUndefined();
+  await press('prompt-preview-next');
+  prepare.mockRejectedValueOnce(new Error('prompt_preview_last_request_unavailable'));
+  await press('prompt-preview-latest');
+  expect(control('prompt-preview-no-latest').children).toBe('AgentChat.Preview.NoRemoteLatest');
+  expect(getService).not.toHaveBeenCalled();
+  expect(getActiveMobileAgentLoopService).not.toHaveBeenCalled();
+});

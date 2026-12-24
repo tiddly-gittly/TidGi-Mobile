@@ -95,6 +95,7 @@ describe('MobileConversationDirectoryController', () => {
 
     await controller.loadOlder();
     expect(controller.getSnapshot().items).toHaveLength(40);
+    expect(controller.getSnapshot().hasMoreNewer).toBe(false);
     expect(controller.getSnapshot().items.some(item => item.conversationId === 'conversation-25')).toBe(true);
     expect(source.calls.every(call => call.limit === MOBILE_CONVERSATION_DIRECTORY_PAGE_SIZE)).toBe(true);
     expect(source.calls.every(call => call.maxBytes === MOBILE_CONVERSATION_DIRECTORY_MAX_BYTES)).toBe(true);
@@ -119,6 +120,7 @@ describe('MobileConversationDirectoryController', () => {
     expect(newerWindow.items).toHaveLength(MOBILE_CONVERSATION_DIRECTORY_RESIDENT_LIMIT);
     expect(newerWindow.items[0]?.conversationId).toBe('conversation-0');
     expect(newerWindow.items.at(-1)?.conversationId).toBe('conversation-99');
+    expect(newerWindow.hasMoreNewer).toBe(false);
     expect(newerWindow.hasMoreOlder).toBe(true);
     controller.dispose();
   });

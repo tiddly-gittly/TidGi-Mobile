@@ -8,13 +8,13 @@ export interface ConversationModelOption {
   source: string;
 }
 
-export function modelOptions(settings: AISettings | undefined, localPeerId: string, localName: string, shared: readonly SharedModelAccount[]): ConversationModelOption[] {
+export function modelOptions(settings: AISettings | undefined, localPeerId: string | undefined, localName: string, shared: readonly SharedModelAccount[]): ConversationModelOption[] {
   return [
     ...(settings?.providers ?? []).flatMap(account =>
       account.models.map(model => ({
         name: model.name,
         source: `${localName} · ${account.name}`,
-        selection: { ownerPeerId: localPeerId, providerId: account.id, modelId: model.id },
+        selection: { ...(localPeerId && { ownerPeerId: localPeerId }), providerId: account.id, modelId: model.id },
       }))
     ),
     ...shared.flatMap(account =>
@@ -58,7 +58,7 @@ export async function defaultConversationModel(
   const definition = getBuiltinLoopProfiles().find(item => item.id === definitionId) ?? await storage.getAgentDefinition(definitionId);
   if (definition?.modelConfig) return definition.modelConfig;
   const selection = (await loadSettings()).defaultModel;
-  return selection && { ...selection, ownerPeerId: localPeerId };
+  return selection && { ...selection, ownerPeerId: selection.ownerPeerId ?? localPeerId };
 }
 
 export async function saveConversationModel(

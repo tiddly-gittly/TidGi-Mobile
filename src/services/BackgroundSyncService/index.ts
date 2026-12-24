@@ -34,6 +34,7 @@ import {
   IGitRemote,
   triggerDesktopMerge,
 } from '../GitService';
+import { type PairedPullResult, pullPairedWiki } from '../GitService/pairedPull';
 import { logFor } from '../LoggerService';
 import { readTidgiConfig } from '../WikiStorageService/tidgiConfigManager';
 import { type ITiddlerChange, TiddlersLogOperation } from '../WikiStorageService/types';
@@ -80,7 +81,7 @@ export async function unregisterBackgroundSyncAsync() {
  * Service for syncing wikis using git
  */
 export class GitBackgroundSyncService {
-  readonly #workspaceSyncLocks = new Map<string, Promise<IWikiSyncResult>>();
+  readonly #workspaceSyncLocks = new Map<string, Promise<unknown>>();
   readonly #serverStatusProbes = new Map<string, { key: string; promise: Promise<ServerStatus> }>();
 
   public getSubWikisForMainWorkspace(workspace: IWikiWorkspace): IWikiWorkspace[] {
@@ -196,14 +197,12 @@ export class GitBackgroundSyncService {
     }
   }
 
-  private async syncWorkspaceOnQueue(
+  private async syncWorkspaceOnQueue<T>(
     workspaceId: string,
-    task: () => Promise<IWikiSyncResult>,
-  ): Promise<IWikiSyncResult> {
-    const previous = this.#workspaceSyncLocks.get(workspaceId) ?? Promise.resolve(FAILED_WIKI_SYNC_RESULT);
-    const current = previous
-      .catch(() => FAILED_WIKI_SYNC_RESULT)
-      .then(async () => await task());
+    task: () => Promise<T>,
+  ): Promise<T> {
+    const previous = this.#workspaceSyncLocks.get(workspaceId) ?? Promise.resolve();
+    const current = previous.then(task, task);
     this.#workspaceSyncLocks.set(workspaceId, current);
     try {
       return await current;
@@ -212,6 +211,23 @@ export class GitBackgroundSyncService {
         this.#workspaceSyncLocks.delete(workspaceId);
       }
     }
+  }
+
+  /** Resolve the binding under the lock, since an HTTP sync may have just changed it. */
+  public async pullFromPairedDevice(workspaceId: string, signal: AbortSignal): Promise<PairedPullResult> {
+    return this.syncWorkspaceOnQueue(workspaceId, async () => {
+      signal.throwIfAborted();
+      const workspace = this.#workspaceStore.getState().workspaces.find((item): item is IWikiWorkspace =>
+        item.id === workspaceId && (item.type === undefined || item.type === 'wiki')
+      );
+      if (!workspace || this.getSubWikisForMainWorkspace(workspace).length) throw new Error('wiki_git_independent_repository_required');
+      const result = await pullPairedWiki(workspace, this.#serverStore.getState().servers, signal);
+      if (workspace.remoteSource && (result === 'updated' || result === 'unchanged')) {
+        // Record a pull separately: a read-only transfer says nothing about uploads.
+        this.#workspaceStore.getState().recordPairedPull(workspaceId, workspace.remoteSource);
+      }
+      return result;
+    });
   }
 
   /**

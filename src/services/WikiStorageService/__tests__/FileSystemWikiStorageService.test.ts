@@ -1,6 +1,7 @@
 /// <reference types="jest" />
 
 import type { IWikiWorkspace } from '../../../store/workspace';
+import { wikiAccess } from '../wikiAccess';
 
 type MockFileRecord = {
   content: string;
@@ -374,6 +375,7 @@ jest.mock('../tidgiConfigManager', () => ({
 }));
 
 const { FileSystemWikiStorageService } = jest.requireActual<typeof import('../FileSystemWikiStorageService')>('../FileSystemWikiStorageService');
+const { WikiStorageServiceRegistry } = jest.requireActual<typeof import('../registry')>('../registry');
 
 type FileSystemWikiStorageServiceInstance = InstanceType<typeof FileSystemWikiStorageService>;
 
@@ -387,7 +389,6 @@ const createWorkspace = (wikiFolderLocation = '/storage/emulated/0/TidGi/main'):
 
 const createIndexedService = async (workspace: IWikiWorkspace): Promise<FileSystemWikiStorageServiceInstance> => {
   const service = new FileSystemWikiStorageService(workspace);
-  service.indexReady = service.buildFileIndex();
   await service.indexReady;
   return service;
 };
@@ -396,6 +397,146 @@ describe('FileSystemWikiStorageService storage safety', () => {
   beforeEach(() => {
     jest.clearAllMocks();
     mockFileSystem.reset();
+  });
+
+  it('waits for checkout and invalidates every existing service for the same workspace', async () => {
+    const workspace = createWorkspace();
+    mockWorkspaces = [workspace];
+    const path = `${workspace.wikiFolderLocation}/tiddlers/Note.tid`;
+    mockFileSystem.writeFileSync(path, 'title: Before\n\nold');
+    const first = await createIndexedService(workspace);
+    const registry = new WikiStorageServiceRegistry();
+    const second = await registry.getReady(workspace);
+    const finish = Promise.withResolvers<boolean>();
+    const checkout = wikiAccess(workspace.id).applyWhileClosed(() => finish.promise, changed => changed);
+    const ready = jest.fn();
+    const reads = Promise.all([first.indexReady, registry.getReady(workspace), second.loadTiddlerText('After')]);
+    const waiting = first.indexReady.then(ready);
+    await new Promise(resolve => setImmediate(resolve));
+    expect(ready).not.toHaveBeenCalled();
+    expect(first.getTrackedTiddlerFilePath('Before')).toBeUndefined();
+    expect(second.searchTiddlerTitles('')).toEqual([]);
+    mockFileSystem.writeFileSync(path, 'title: After\n\nnew');
+    finish.resolve(true);
+    await Promise.all([checkout, waiting]);
+    const [, current, body] = await reads;
+    expect(current).toBe(second);
+    expect(body).toBe('new');
+    expect(first.searchTiddlerTitles('')).toEqual(['After']);
+    expect(second.searchTiddlerTitles('')).toEqual(['After']);
+    expect(mockExternalStorage.readDirRecursive).toHaveBeenCalledTimes(4);
+  });
+
+  it('does not hand out a service replaced during checkout', async () => {
+    const workspace = createWorkspace();
+    mockWorkspaces = [workspace];
+    const registry = new WikiStorageServiceRegistry();
+    const previous = await registry.getReady(workspace);
+    const finish = Promise.withResolvers<boolean>();
+    const checkout = wikiAccess(workspace.id).applyWhileClosed(() => finish.promise, changed => changed);
+    const stale = registry.getReady(workspace);
+    const moved = createWorkspace('/storage/emulated/0/TidGi/moved');
+    mockWorkspaces = [moved];
+    const current = registry.getReady(moved);
+    finish.resolve(true);
+    await expect(stale).rejects.toThrow('wiki_storage_replaced');
+    await checkout;
+    expect((await current).getWorkspace()).toBe(moved);
+    await expect(previous.indexReady).rejects.toThrow('wiki_storage_replaced');
+    await expect(previous.saveTiddler('Stale', { title: 'Stale', text: 'old' })).rejects.toThrow('wiki_storage_replaced');
+    expect(mockExternalStorage.writeFileUtf8).not.toHaveBeenCalled();
+  });
+
+  it('invalidates a warm index in place and rebuilds it once for the next reader, including JSON members and chat bindings', async () => {
+    const workspace = createWorkspace();
+    mockWorkspaces = [workspace];
+    const registry = new WikiStorageServiceRegistry();
+    const folder = `${workspace.wikiFolderLocation}/tiddlers`;
+    const container = `${folder}/notes.json`;
+    mockFileSystem.writeFileSync(container, JSON.stringify([{ title: 'Deleted', 'memeloop-relatedChats': 'old' }, { title: 'Renamed' }]));
+    const service = await registry.getReady(workspace);
+    expect(service.getConversationBindings('old')).toEqual([{ title: 'Deleted', isDefault: true }]);
+    const access = wikiAccess(workspace.id);
+    await access.applyWhileClosed(() => {
+      mockFileSystem.deletePathSync(container);
+      mockFileSystem.writeFileSync(`${folder}/New.tid`, 'title: New\n\nnew note');
+      mockFileSystem.writeFileSync(
+        `${folder}/moved.json`,
+        JSON.stringify([
+          { title: 'Renamed', text: 'moved', 'memeloop-relatedChats': 'new' },
+          { title: 'Sibling', text: 'keep' },
+        ]),
+      );
+      return Promise.resolve(true);
+    }, changed => changed);
+    expect(service.getTrackedTiddlerFilePath('Deleted')).toBeUndefined();
+    expect(service.getConversationBindings('old')).toEqual([]);
+    expect(mockExternalStorage.readDirRecursive).toHaveBeenCalledTimes(1);
+    const [ready, text] = await Promise.all([registry.getReady(workspace), service.loadTiddlerText('Renamed')]);
+    expect(ready).toBe(service);
+    expect(text).toBe('moved');
+    expect(ready.searchTiddlerTitles('')).toEqual(['New', 'Renamed', 'Sibling']);
+    expect(ready.getTrackedTiddlerFilePath('Renamed')).toBe(`${folder}/moved.json`);
+    expect(ready.getConversationBindings('new')).toEqual([{ title: 'Renamed', isDefault: true }]);
+    await expect(ready.loadTiddlerText('New')).resolves.toBe('new note');
+    expect(mockExternalStorage.readDirRecursive).toHaveBeenCalledTimes(2);
+  });
+
+  it('waits for a slow save and makes a later write use the post-checkout container', async () => {
+    const workspace = createWorkspace();
+    mockWorkspaces = [workspace];
+    const folder = `${workspace.wikiFolderLocation}/tiddlers`;
+    const oldPath = `${folder}/old.json`;
+    const newPath = `${folder}/new.json`;
+    mockFileSystem.writeFileSync(oldPath, JSON.stringify([{ title: 'Note', text: 'old' }]));
+    const service = await createIndexedService(workspace);
+    const blocked = mockFileSystem.blockNextWrite(oldPath);
+    const saving = service.saveTiddler('Note', { title: 'Note', text: 'first' });
+    await blocked.waitForHit();
+    const started = Promise.withResolvers<undefined>();
+    const finish = Promise.withResolvers<undefined>();
+    const checkout = wikiAccess(workspace.id).applyWhileClosed(async () => {
+      started.resolve(undefined);
+      expect(mockFileSystem.readFileSync(oldPath)).toContain('first');
+      await finish.promise;
+      mockFileSystem.deletePathSync(oldPath);
+      mockFileSystem.writeFileSync(newPath, JSON.stringify([{ title: 'Note', text: 'remote' }, { title: 'Sibling' }]));
+      return true;
+    }, changed => changed);
+    const later = service.updateRelatedChats('Note', 'chat', 'add');
+    blocked.release();
+    await saving;
+    await started.promise;
+    expect(mockFileSystem.readFileSync(oldPath)).not.toContain('chat');
+    finish.resolve(undefined);
+    await Promise.all([checkout, later]);
+    expect(mockFileSystem.existsSync(oldPath)).toBe(false);
+    expect(JSON.parse(mockFileSystem.readFileSync(newPath))).toEqual([
+      { title: 'Note', text: 'remote', 'memeloop-relatedChats': 'chat' },
+      { title: 'Sibling' },
+    ]);
+  });
+
+  it('retains a valid index for no-ops but invalidates it on an ambiguous native failure', async () => {
+    const workspace = createWorkspace();
+    mockWorkspaces = [workspace];
+    const path = `${workspace.wikiFolderLocation}/tiddlers/Note.tid`;
+    mockFileSystem.writeFileSync(path, 'title: Before\n\nold');
+    const service = await createIndexedService(workspace);
+    const access = wikiAccess(workspace.id);
+    await access.applyWhileClosed(() => Promise.resolve(false), changed => changed);
+    await service.indexReady;
+    expect(service.getTrackedTiddlerFilePath('Before')).toBe(path);
+    expect(mockExternalStorage.readDirRecursive).toHaveBeenCalledTimes(1);
+    await expect(access.applyWhileClosed(() => {
+      mockFileSystem.writeFileSync(path, 'title: After\n\nnew');
+      return Promise.reject(new Error('tracking failed'));
+    }, () => false)).rejects.toThrow('tracking failed');
+    expect(access.pendingCheckout).toBeUndefined();
+    await service.indexReady;
+    expect(service.getTrackedTiddlerFilePath('Before')).toBeUndefined();
+    expect(service.getTrackedTiddlerFilePath('After')).toBe(path);
+    expect(mockExternalStorage.readDirRecursive).toHaveBeenCalledTimes(2);
   });
 
   it('does not delete a system tiddler when deleteTiddler receives a filepath owned by another title', async () => {
@@ -514,8 +655,7 @@ describe('FileSystemWikiStorageService storage safety', () => {
       (p) => p.slice(`${workspace.wikiFolderLocation}/tiddlers/`.length),
     ));
 
-    const service = new FileSystemWikiStorageService(workspace);
-    await service.buildFileIndex();
+    const service = await createIndexedService(workspace);
 
     // Both titles must map to their CORRECT files despite the reversed order.
     expect(service.getTrackedTiddlerFilePath('$:/plugins/test/B')).toBe(pluginPath);
@@ -529,8 +669,7 @@ describe('FileSystemWikiStorageService storage safety', () => {
     mockFileSystem.writeFileSync(userPath, 'title: Uri User\n\ncontent');
     mockExternalStorage.batchParseTidFiles.mockImplementationOnce(() => Promise.resolve(JSON.stringify([{ _filepath: `file://${userPath}`, title: 'Uri User' }])));
 
-    const service = new FileSystemWikiStorageService(workspace);
-    await service.buildFileIndex();
+    const service = await createIndexedService(workspace);
 
     expect(service.getTrackedTiddlerFilePath('Uri User')).toBe(userPath);
   });
@@ -543,7 +682,7 @@ describe('FileSystemWikiStorageService storage safety', () => {
     mockExternalStorage.batchParseTidFiles.mockResolvedValueOnce(JSON.stringify({ ok: true }));
 
     const service = new FileSystemWikiStorageService(workspace);
-    await expect(service.buildFileIndex()).rejects.toThrow('native batch parser returned a non-array result');
+    await expect(service.indexReady).rejects.toThrow('native batch parser returned a non-array result');
     expect(service.getTrackedTiddlerFilePath('Malformed')).toBeUndefined();
   });
 
@@ -785,9 +924,9 @@ describe('FileSystemWikiStorageService storage safety', () => {
       { title: 'Other', _filepath: '/unrequested/Other.tid' },
     ]));
     const service = new FileSystemWikiStorageService(workspace);
-    await expect(service.buildFileIndex()).rejects.toThrow('unexpected source path');
+    await expect(service.indexReady).rejects.toThrow('unexpected source path');
     expect(service.getTrackedTiddlerFilePath('A')).toBeUndefined();
-    await service.buildFileIndex();
+    await service.indexReady;
     expect(service.getTrackedTiddlerFilePath('A')).toBe(path);
   });
 

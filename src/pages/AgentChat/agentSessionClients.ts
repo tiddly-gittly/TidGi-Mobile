@@ -45,6 +45,7 @@ export interface MobileAgentSessionExecutor {
 }
 
 export interface MobileAgentSessionClients {
+  switchWorkflow: (conversationId: string, localPeerId: string, expectedDefinitionId: string, definitionId: string) => Promise<void>;
   conversationClient: AgentConversationClient;
   instanceClient: AgentInstanceClient;
   timelineClient: ConversationTimelinePageClient;
@@ -282,5 +283,16 @@ export function createMobileAgentSessionClients(
     },
   };
 
-  return { conversationClient, instanceClient, timelineClient };
+  return {
+    conversationClient,
+    instanceClient,
+    timelineClient,
+    async switchWorkflow(conversationId, localPeerId, expectedDefinitionId, definitionId) {
+      if (executor.isRemote?.(conversationId)) throw new Error('mobile_remote_workflow_switch_unavailable');
+      await storage.switchConversationWorkflow(conversationId, localPeerId, expectedDefinitionId, definitionId);
+      // Metadata-only changes need not advance the timeline revision. Keep the resident session intact.
+      const { agentDefId, name } = await runtimeView(conversationId);
+      for (const listener of statusListeners.get(conversationId) ?? []) listener({ agentDefId, name });
+    },
+  };
 }

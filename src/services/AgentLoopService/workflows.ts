@@ -43,6 +43,36 @@ export function workflowKey(profile: Pick<LoopProfile, 'id' | 'loopId' | 'script
   return reference?.id ?? `legacy:${profile.loopId ?? 'agent-tool-loop'}`;
 }
 
+export interface MobileWorkflowChoice {
+  key: string;
+  definitionId: string;
+  assistant: string;
+}
+
+/** Mobile has no selected wiki or source approval gate. Only offer admitted, global bundled scripts. */
+export async function mobileWorkflowChoices(storage: MobileAgentStorage, currentDefinitionId: string): Promise<MobileWorkflowChoice[]> {
+  // Match the runtime's builtin-first resolution, including when a stored prompt shares its script.
+  const profiles = new Map(getBuiltinLoopProfiles().map(profile => [profile.id, profile]));
+  for (const profile of await storage.listAgentDefinitions()) {
+    if (!profiles.has(profile.id)) profiles.set(profile.id, profile);
+  }
+  const choices = new Map<string, MobileWorkflowChoice>();
+  for (const profile of profiles.values()) {
+    if (profile.scriptReference?.kind !== 'builtin' || profile.id.startsWith('temp-') || !profile.name) continue;
+    if (profile.metadata?.workspaceId != null || profile.metadata?.workspaceName != null) continue;
+    const key = workflowKey(profile);
+    if (choices.has(key) && profile.id !== currentDefinitionId) continue;
+    choices.set(key, { key, definitionId: profile.id, assistant: profile.name });
+  }
+  if (choices.size < 2) return [];
+  const admitted: MobileWorkflowChoice[] = [];
+  for (const choice of choices.values()) {
+    const profile = profiles.get(choice.definitionId)!;
+    if (await inspectMobileWorkflow(storage, profile).catch(() => undefined)) admitted.push(choice);
+  }
+  return admitted.length > 1 && admitted.some(choice => choice.definitionId === currentDefinitionId) ? admitted : [];
+}
+
 export function workflowFields(capabilities: LoopScriptCapabilities): Record<string, WorkflowSetting> {
   const fields = Object.fromEntries(Object.entries(capabilities.settings ?? {}).filter(([, field]) => !field.requires));
   const modes = capabilities.sendModes ?? [];

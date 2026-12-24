@@ -20,6 +20,123 @@ function source(bytes: Uint8Array) {
   };
 }
 
+describe('mobile run lifetime', () => {
+  function setup(target: 'remote' | 'local') {
+    const cancel = jest.fn(() => Promise.resolve());
+    const admitted = Promise.withResolvers<{ runId: string }>();
+    const submit = jest.fn((_request: unknown, _options: { signal: AbortSignal }) => admitted.promise);
+    const getRunStatus = jest.fn().mockResolvedValue({ status: { state: 'running' } });
+    const localContinue = jest.fn(async (_id: string, _request: string, signal: AbortSignal, _model: unknown, accepted: () => void) => {
+      const handle = await admitted.promise;
+      signal.throwIfAborted();
+      accepted();
+      await new Promise<void>(resolve => {
+        setTimeout(resolve, 720_000);
+      });
+      signal.throwIfAborted();
+      return handle;
+    });
+    const adapter = new MobileRemoteExecutionAdapter({
+      createId: durableIds(),
+      localPeerId: 'phone',
+      createRemoteClient: () => ({ continueConversation: submit, retryTurn: submit, cancel, getRunStatus }) as unknown as MobileAgentDeviceRpcClient,
+      getActiveLocalLoopService: () => undefined,
+      getLocalLoopService: () =>
+        Promise.resolve({
+          continueConversation: localContinue,
+          retryMessage: (id: string, options: { requestId: string }, signal: AbortSignal, accepted: () => void) =>
+            localContinue(id, options.requestId, signal, undefined, accepted),
+        } as unknown as MobileAgentLoopService),
+      syncConversation: () => Promise.resolve(),
+      storage: {
+        getConversationMeta: () => Promise.resolve({ definitionId: 'profile' }),
+        getMessagePage: () => Promise.resolve({ reset: false, items: [{ turnId: 'tail', role: 'tool' }] }),
+      } as unknown as MobileAgentStorage,
+    });
+    adapter.switchTarget('chat', target === 'remote' ? { kind: 'remote', peerId: 'desktop' } : { kind: 'local' });
+    return { adapter, submit, admitted, getRunStatus, cancel, localContinue };
+  }
+
+  beforeEach(() => {
+    jest.useFakeTimers();
+  });
+  afterEach(() => {
+    jest.useRealTimers();
+  });
+
+  it.each(['local', 'remote'] as const)('keeps a %s continuation alive across a screen change and a long tool turn', async target => {
+    const { adapter, admitted, getRunStatus, cancel, localContinue } = setup(target);
+    const view = new AbortController();
+    admitted.resolve({ runId: 'current' });
+    const result = adapter.continueConversation('chat', 'continue', view.signal);
+    const finished = expect(result).resolves.toBeUndefined();
+    await jest.advanceTimersByTimeAsync(0);
+    view.abort();
+    await jest.advanceTimersByTimeAsync(719_500);
+    expect(adapter.getSnapshot('chat').status).toBe('running');
+    if (target === 'local') expect(localContinue.mock.calls[0][2].aborted).toBe(false);
+    else expect(getRunStatus.mock.calls.length).toBeGreaterThan(1);
+    getRunStatus.mockResolvedValue({ status: { state: 'completed' } });
+    await jest.advanceTimersByTimeAsync(500);
+    await finished;
+    expect(cancel).not.toHaveBeenCalled();
+    await adapter.dispose();
+  });
+
+  it.each(['continue', 'retry'])('stops a remote %s whose durable admission arrives late', async action => {
+    const { adapter, submit, admitted, getRunStatus, cancel } = setup('remote');
+    getRunStatus.mockResolvedValue({ status: { state: 'completed' } });
+    const result = action === 'continue'
+      ? adapter.continueConversation('chat', 'continue')
+      : adapter.retry({ conversationId: 'chat', requestId: 'retry', turnId: 'tail', newTurnId: 'new' });
+    const rejected = expect(result).rejects.toMatchObject({ code: 'CANCELLED' });
+    await jest.advanceTimersByTimeAsync(0);
+    expect(submit).toHaveBeenCalledTimes(1);
+    await adapter.cancel('chat');
+    expect(submit.mock.calls[0][1].signal.aborted).toBe(false);
+    admitted.resolve({ runId: 'late' });
+    await rejected;
+    expect(cancel).toHaveBeenCalledTimes(1);
+    expect(cancel).toHaveBeenCalledWith({ runId: 'late' });
+    expect(getRunStatus).not.toHaveBeenCalled();
+    await adapter.dispose();
+  });
+
+  it.each(['continue', 'retry'])('forwards Stop to a local %s during admission', async action => {
+    const { adapter, admitted, localContinue } = setup('local');
+    const result = action === 'continue'
+      ? adapter.continueConversation('chat', 'continue')
+      : adapter.retry({ conversationId: 'chat', requestId: 'retry', turnId: 'tail', newTurnId: 'new' });
+    const rejected = expect(result).rejects.toMatchObject({ code: 'CANCELLED' });
+    await jest.advanceTimersByTimeAsync(0);
+    await adapter.cancel('chat');
+    expect(localContinue.mock.calls[0][2].aborted).toBe(true);
+    admitted.resolve({ runId: 'late' });
+    await rejected;
+    await adapter.dispose();
+  });
+
+  it('releases an explicitly stopped remote run even if an in-flight status read ignores abort', async () => {
+    const { adapter, admitted, getRunStatus, cancel } = setup('remote');
+    const read = Promise.withResolvers<{ status: { state: string } }>();
+    getRunStatus.mockReturnValueOnce(read.promise);
+    admitted.resolve({ runId: 'current' });
+    const result = adapter.continueConversation('chat', 'continue');
+    const settled = jest.fn();
+    void result.then(settled, settled);
+    await jest.advanceTimersByTimeAsync(0);
+    expect(getRunStatus).toHaveBeenCalledTimes(1);
+    await adapter.cancel('chat');
+    await jest.advanceTimersByTimeAsync(0);
+    expect(cancel).toHaveBeenCalledWith({ runId: 'current' });
+    expect(settled).toHaveBeenCalledTimes(1);
+    read.resolve({ status: { state: 'running' } });
+    await jest.advanceTimersByTimeAsync(1_000);
+    expect(getRunStatus).toHaveBeenCalledTimes(1);
+    await adapter.dispose();
+  });
+});
+
 describe('MobileRemoteExecutionAdapter attachment routing', () => {
   const shared = { ownerPeerId: 'key-holder', providerId: 'account', modelId: 'model', parameters: { temperature: 0.3 } };
   it('continues the canonical tail on the selected remote host independently of an older visible page', async () => {
@@ -97,7 +214,7 @@ describe('MobileRemoteExecutionAdapter attachment routing', () => {
       await adapter.continueConversation('local-history', 'continue-local');
       expect(getMessagePage).toHaveBeenCalledWith('local-history', { limit: 1, direction: 'backward', maxBytes: 256 * 1024 });
       expect(adapter.getSnapshot('local-history').provenance?.turnId).toBe('actual-tail');
-      expect(continueConversation).toHaveBeenCalledWith('local-history', 'continue-local', expect.any(AbortSignal), undefined);
+      expect(continueConversation).toHaveBeenCalledWith('local-history', 'continue-local', expect.any(AbortSignal), undefined, expect.any(Function));
       expect(createRemoteClient).not.toHaveBeenCalled();
     } finally {
       await adapter.dispose();

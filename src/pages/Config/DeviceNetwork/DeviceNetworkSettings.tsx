@@ -7,6 +7,7 @@ import { Alert, Linking, StyleSheet, View } from 'react-native';
 import { ActivityIndicator, Button, Divider, Switch, Text, TextInput, useTheme } from 'react-native-paper';
 import QRCode from 'react-native-qrcode-svg';
 import { ConversationDefaultSettings } from './ConversationDefaultSettings';
+import { DeviceSettingsTransfer } from './DeviceSettingsTransfer';
 
 import { useQRCodeScanner } from '../../../hooks/useQRCodeScanner';
 import { deviceNetworkService } from '../../../services/DeviceNetworkService';
@@ -40,7 +41,7 @@ export function DeviceNetworkSettings() {
   const [generatedInvite, setGeneratedInvite] = useState('');
   const [busy, setBusy] = useState<string>();
   const [errorKey, setErrorKey] = useState<string>();
-  const [notice, setNotice] = useState<string>();
+  const [notice, setNotice] = useState<string | { confirmedPeerId: string }>();
   const [sharing, setSharing] = useState<Record<string, boolean>>({});
   const [pairingConsent, setPairingConsent] = useState<Record<string, boolean>>({});
   const actionInFlight = useRef(false);
@@ -71,6 +72,8 @@ export function DeviceNetworkSettings() {
     setNotice(undefined);
     try {
       await action();
+      if (mounted.current && key === 'sendSettings') setNotice('DeviceNetwork.SettingsSent');
+      if (mounted.current && key === 'applySettings') setNotice('DeviceNetwork.SettingsApplied');
     } catch (error) {
       if (mounted.current) setErrorKey(deviceNetworkErrorKey(error));
     } finally {
@@ -79,6 +82,10 @@ export function DeviceNetworkSettings() {
     }
   }
   const disabled = busy !== undefined || !network.started || network.initializing;
+  async function connectAddress(value: string) {
+    const target = parseMobileDirectPairingAddress(value);
+    await network.connectDeviceAddress(target.peerId, { multiaddrs: target.multiaddrs });
+  }
   const scanner = useQRCodeScanner({
     onRawScan: data => {
       setInvite(data);
@@ -89,6 +96,13 @@ export function DeviceNetworkSettings() {
   });
   const sessions = network.pairingSessions.filter(session => session.status === 'pending');
   const trustedDevices = network.devices.filter(device => device.trusted === true);
+  // Local consent creates a trust record before the other device confirms.
+  useEffect(() => {
+    if (typeof notice !== 'object') return;
+    return deviceNetworkService.observeSync(result => {
+      if (result.peerId === notice.confirmedPeerId) setNotice('DeviceNetwork.Paired');
+    });
+  }, [notice]);
   const pendingPeers = new Set(sessions.map(session => session.remotePeerId));
   const pairedIds = JSON.stringify(trustedDevices.filter(device => device.trustMode === 'local-pairing').map(device => device.peerId).sort());
   useEffect(() => {
@@ -140,7 +154,7 @@ export function DeviceNetworkSettings() {
               void runAction('accept', async () => {
                 await network.acceptPairing(session.sessionId);
                 if (pairingConsent[session.sessionId]) await deviceNetworkService.setModelSharing(session.remotePeerId, true);
-                if (mounted.current) setNotice('DeviceNetwork.AcceptedLocally');
+                if (mounted.current) setNotice({ confirmedPeerId: session.remotePeerId });
               });
             }}
           >
@@ -183,6 +197,14 @@ export function DeviceNetworkSettings() {
             >
               {t('DeviceNetwork.Sync')}
             </Button>
+          )}
+          {device.trusted && device.trustMode === 'local-pairing' && (
+            <DeviceSettingsTransfer
+              device={device}
+              disabled={disabled}
+              sharing={sharing[device.peerId]}
+              run={runAction}
+            />
           )}
         </View>
         {!details && device.trusted && device.trustMode === 'local-pairing' && shareSwitch(device.peerId, sharing[device.peerId], enabled => {
@@ -241,7 +263,9 @@ export function DeviceNetworkSettings() {
       )}
       {network.error && (
         <>
-          <Text accessibilityRole='alert' style={{ color: theme.colors.error }}>{t('DeviceNetwork.StartFailed')}</Text>
+          <Text accessibilityRole='alert' style={{ color: theme.colors.error }}>
+            {t(network.error.message === 'invalid_device_identity' ? 'DeviceNetwork.ErrorIdentity' : 'DeviceNetwork.StartFailed')}
+          </Text>
           <Button
             testID='device-network-refresh'
             disabled={busy !== undefined || network.initializing}
@@ -253,8 +277,8 @@ export function DeviceNetworkSettings() {
           </Button>
         </>
       )}
-      {errorKey && <Text accessibilityRole='alert' style={{ color: theme.colors.error }}>{t(errorKey)}</Text>}
-      {notice && <Text accessibilityLiveRegion='polite'>{t(notice)}</Text>}
+      {!network.error && errorKey && <Text accessibilityRole='alert' style={{ color: theme.colors.error }}>{t(errorKey)}</Text>}
+      {notice && <Text accessibilityLiveRegion='polite'>{t(typeof notice === 'string' ? notice : 'DeviceNetwork.AcceptedLocally')}</Text>}
       {busy && <Text accessibilityLiveRegion='polite'>{t('DeviceNetwork.Working')}</Text>}
       {sessions.length > 0 && (
         <View testID='device-network-pairing-requests' style={styles.panel}>
@@ -343,8 +367,13 @@ export function DeviceNetworkSettings() {
               disabled={disabled || invite.trim() === ''}
               onPress={() => {
                 void runAction('pair', async () => {
-                  await network.requestPairingInvite(invite.trim());
-                  if (mounted.current) setMode('connect');
+                  const value = invite.trim();
+                  if (value.startsWith('/')) await connectAddress(value);
+                  else await network.requestPairingInvite(value);
+                  if (mounted.current) {
+                    setInvite('');
+                    setMode('connect');
+                  }
                 });
               }}
             >
@@ -443,8 +472,7 @@ export function DeviceNetworkSettings() {
             disabled={disabled || address.trim() === ''}
             onPress={() => {
               void runAction('pair', async () => {
-                const target = parseMobileDirectPairingAddress(address);
-                await network.connectDeviceAddress(target.peerId, { multiaddrs: target.multiaddrs });
+                await connectAddress(address);
                 if (mounted.current) setAdvanced(false);
               });
             }}

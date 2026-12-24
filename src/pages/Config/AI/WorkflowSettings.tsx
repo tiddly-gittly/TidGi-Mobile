@@ -9,6 +9,7 @@ import { useConfigStore } from '../../../store/config';
 import { AISettingsSelect } from './AISettingsSelect';
 import { styles } from './styles';
 import { useAISettings } from './useAISettings';
+import { modelOptionId, useModelOptions } from './useModelOptions';
 
 interface WorkflowGroup {
   key: string;
@@ -78,15 +79,9 @@ export function WorkflowSettings() {
       active = false;
     };
   }, []);
-  const models = settings.providers.flatMap(provider =>
-    provider.models.map(model => ({
-      value: JSON.stringify([provider.id, model.id]),
-      label: `${provider.name} · ${model.name}`,
-      description: model.wireModelId,
-    }))
-  );
-  const smallModelId = smallModel ? JSON.stringify([smallModel.providerId, smallModel.modelId]) : '';
-  const defaultModel = models.find(model => model.value === JSON.stringify([settings.defaultModel?.providerId, settings.defaultModel?.modelId]));
+  const { models } = useModelOptions(settings);
+  const smallModelId = modelOptionId(smallModel);
+  const defaultModel = models.find(model => model.value === modelOptionId(settings.defaultModel));
   return (
     <View style={styles.container}>
       <Text>{t('Workflow.LocalOnly')}</Text>
@@ -97,8 +92,7 @@ export function WorkflowSettings() {
           value={models.some(model => model.value === smallModelId) ? smallModelId : ''}
           options={[{ value: '', label: [t('Workflow.UseDefaultModel'), defaultModel?.label].filter(Boolean).join(' · ') }, ...models]}
           onChange={value => {
-            const [providerId, modelId] = value ? JSON.parse(value) as [string, string] : [];
-            set({ smallModel: providerId && modelId ? { providerId, modelId } : undefined });
+            set({ smallModel: models.find(model => model.value === value)?.selection });
           }}
         />
       )}

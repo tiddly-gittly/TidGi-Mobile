@@ -1,5 +1,5 @@
-import { type AgentDeviceRpcClient, type AgentModelConfig, assertAgentModelConfig, listSharedModelAccounts, sameModelSelection } from 'memeloop/mobile';
-import { useEffect, useState } from 'react';
+import { type AgentDeviceRpcClient, type AgentModelConfig, assertAgentModelConfig, listSharedModelAccounts, prioritizeModels, sameModelSelection } from 'memeloop/mobile';
+import { useEffect, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { FlatList, Modal, StyleSheet, View } from 'react-native';
 import { ActivityIndicator, Appbar, List, Searchbar, Text, useTheme } from 'react-native-paper';
@@ -7,6 +7,7 @@ import { mobileAgentStorage } from '../../services/AgentStorageService';
 import { deviceNetworkService } from '../../services/DeviceNetworkService';
 import { loadAISettings } from '../../services/ExternalAPIService/config';
 import { createSecureDurableId } from '../../services/SecureIdService';
+import { useConfigStore } from '../../store/config';
 import { type ConversationModelOption, defaultConversationModel, executionModelOptions, modelOptions, saveConversationModel } from './conversationModels';
 
 export function ConversationModelPicker({ conversationId, localPeerId, client, onClose }: {
@@ -17,7 +18,9 @@ export function ConversationModelPicker({ conversationId, localPeerId, client, o
 }) {
   const { t } = useTranslation();
   const theme = useTheme();
-  const [options, setOptions] = useState<ConversationModelOption[]>([]);
+  const [availableOptions, setOptions] = useState<ConversationModelOption[]>([]);
+  const shortcuts = useConfigStore(state => state.sharedModelShortcuts);
+  const options = useMemo(() => prioritizeModels(availableOptions, shortcuts, item => item.selection), [availableOptions, shortcuts]);
   const [selected, setSelected] = useState<AgentModelConfig>();
   const [query, setQuery] = useState('');
   const [loading, setLoading] = useState(true);
@@ -102,7 +105,11 @@ export function ConversationModelPicker({ conversationId, localPeerId, client, o
           data={filtered}
           keyboardShouldPersistTaps='handled'
           keyExtractor={item => JSON.stringify([item.selection.ownerPeerId, item.selection.providerId, item.selection.modelId])}
-          ListEmptyComponent={loading ? null : <Text style={styles.hint}>{t('AgentChat.NoMatchingModels')}</Text>}
+          ListEmptyComponent={loading || failed ? null : (
+            <Text style={styles.hint}>
+              {t(options.length ? 'AgentChat.NoMatchingModels' : 'AgentChat.ConfigureModelSharing')}
+            </Text>
+          )}
           renderItem={({ item }) => (
             <List.Item
               title={item.name}

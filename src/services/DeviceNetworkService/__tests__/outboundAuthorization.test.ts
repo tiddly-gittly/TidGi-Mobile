@@ -33,6 +33,8 @@ jest.mock('expo-secure-store', () => ({
   },
 }));
 jest.mock('expo-crypto', () => ({ randomUUID: () => 'uuid' }));
+jest.mock('expo-application', () => ({ getAndroidId: () => 'android-scoped-id' }));
+jest.mock('react-native', () => ({ Platform: { OS: 'android' } }));
 jest.mock('../../../store/workspace', () => ({ useWorkspaceStore: { getState: () => ({ workspaces: [] }) } }));
 jest.mock('../../AgentStorageService', () => ({ mobileAgentStorage: {} }));
 jest.mock('../cloudCoordinator', () => ({
@@ -47,6 +49,7 @@ jest.mock('memeloop/device-network', () => ({
   CloudDeviceFetchClient: jest.fn(() => ({ createConnectionGrant: (input: unknown) => mockCreateGrant(input) })),
 }));
 jest.mock('@memeloop/libp2p/browser', () => ({
+  WIKI_GIT_PROTOCOL: '/memeloop/wiki-git/1.0.0',
   createDeviceIdentity: () => Promise.resolve(mockIdentity),
   signDeviceIdentityPayload: () => Promise.resolve('signature'),
   CloudDeviceAuthorizer: jest.fn(),
@@ -194,6 +197,17 @@ describe('outbound local and Cloud authorization parity', () => {
       definitionScope: { mode: 'none' },
     });
   });
+  it('requires a local pairing before a Wiki Git read, without requesting an account grant', async () => {
+    await configureCloud();
+    mockTrusted.set('cloud-peer', trusted('cloud-peer', 'cloud-account'));
+    const protocol = '/memeloop/wiki-git/1.0.0';
+    await expect(service.openStream('cloud-peer', protocol)).rejects.toThrow('wiki_git_local_pairing_required');
+    expect(mockStream).not.toHaveBeenCalled();
+    mockTrusted.set('desktop', trusted('desktop', 'local-pairing'));
+    await expect(service.openStream('desktop', protocol)).resolves.toEqual({ stream: 'connected' });
+    expect(mockCreateGrant).not.toHaveBeenCalled();
+  });
+
   it('keeps locally paired sync, RPC and streams independent of a configured but unavailable Cloud', async () => {
     await configureCloud();
     mockTrusted.set('desktop', trusted('desktop', 'local-pairing'));

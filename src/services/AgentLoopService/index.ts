@@ -14,6 +14,7 @@ import type {
   MemeLoopRunHandle,
   MemeLoopRuntime,
   MemeLoopRuntimeUpdate,
+  PromptNode,
   WikiTiddlerAttachment,
 } from 'memeloop/mobile';
 import {
@@ -26,18 +27,20 @@ import {
   getBuiltinLoopProfiles,
   GoalCoordinator,
   isConversationInboxDisabled,
-  prepareAgentExecutionModelRequest,
+  LatestModelRequests,
   resolveAgentLoopCapabilities,
   resolveAgentModelConfig,
   resolveAgentModelRoute,
   sameModelSelection,
 } from 'memeloop/mobile';
+import { createMobileScriptWorker } from './scriptWorkers';
 
 import { type MobileAgentStorage, mobileAgentStorage } from '../AgentStorageService';
 import { mobileSha256Hex } from '../MobileCryptoService';
 import { createSecureDurableId, type DurableIdFactory } from '../SecureIdService';
 import { initializeMobileGoalLifecycle } from './goalLifecycle';
 import { createMobileModelRegistry, type MobileModelRegistry, resolveMobileCatalogModel } from './modelRoutes';
+import { promptAtPath } from './promptSource';
 
 export interface SendMessageResult {
   messages: ChatMessage[];
@@ -142,6 +145,7 @@ export class MobileAgentLoopService {
   private readonly idFactory: DurableIdFactory;
   private readonly runtime: MemeLoopRuntime;
   private readonly frameworkContext: AgentFrameworkContext;
+  private readonly recent = new LatestModelRequests(1);
   private readonly activeRuns = new Map<string, {
     cancelError?: unknown;
     cancelPromise?: Promise<void>;
@@ -161,6 +165,7 @@ export class MobileAgentLoopService {
   private shutdownCompleted = false;
   private goalLifecycle?: () => void;
   private readonly inbox: ConversationInboxCoordinator;
+  private readonly unsubscribeInactive: () => void;
   private goalInitialization?: Promise<void>;
 
   public constructor(
@@ -175,7 +180,7 @@ export class MobileAgentLoopService {
       providerId: llmProvider.name || 'test-provider',
     },
     private readonly modelProviderRegistry?: MobileModelRegistry,
-    workflow?: Pick<AgentFrameworkContext, 'getWorkflowSettings' | 'resolvePeerModelRoute'> & { getSmallModel?: () => AgentModelConfig | undefined },
+    workflow?: Pick<AgentFrameworkContext, 'getWorkflowSettings' | 'resolvePeerModelRoute' | 'defaultModelConfig'> & { getSmallModel?: () => AgentModelConfig | undefined },
   ) {
     if (localNodeId.trim() === '') throw new Error('mobile_agent_local_peer_id_required');
     this.localNodeId = localNodeId.trim();
@@ -192,6 +197,8 @@ export class MobileAgentLoopService {
       },
     });
     const context: AgentFrameworkContext = {
+      createScriptWorker: createMobileScriptWorker,
+      onModelRequest: this.recent.capture,
       imageTools: createAttachmentImageToolHost({
         storage: () => storage,
         localNodeId: this.localNodeId,
@@ -203,7 +210,7 @@ export class MobileAgentLoopService {
         lifecycle: {
           acceptsInbox: async conversationId => {
             const meta = await storage.getConversationMeta(conversationId);
-            if (!meta) return false;
+            if (!meta || (meta.lifecycle && meta.lifecycle.state !== 'active')) return false;
             const definition = await context.resolveAgentDefinition?.(meta.definitionId, { conversationId });
             return Boolean(
               definition && !isConversationInboxDisabled(definition) && (await resolveAgentLoopCapabilities(context, { conversationId, definitionId: meta.definitionId })).inbox,
@@ -224,18 +231,20 @@ export class MobileAgentLoopService {
           await this.runtime.sendMessage({ conversationId: delivery.targetConversationId, message: root.content, requestId, requestPeerId: this.localNodeId, turnId: requestId });
         },
         storage,
-        canAccessConversation: async id => Boolean(await storage.getConversationMeta(id)),
+        canAccessConversation: async id => {
+          const meta = await storage.getConversationMeta(id);
+          return !!meta && (meta.lifecycle?.state ?? 'active') === 'active';
+        },
       }),
       goals: this.goals,
       storage,
       localNodeId: this.localNodeId,
-      llmProvider,
-      defaultModelConfig: modelRoute ? { providerId: modelRoute.providerId, modelId: modelRoute.modelId, ownerPeerId: this.localNodeId } : undefined,
+      defaultModelConfig: modelRoute ? { providerId: modelRoute.providerId, modelId: modelRoute.modelId, ownerPeerId: this.localNodeId } : workflow?.defaultModelConfig,
       resolvePeerModelRoute: workflow?.resolvePeerModelRoute,
       getWorkflowSettings: workflow?.getWorkflowSettings,
       resolveSmallModelRoute: async () => {
         const registry = context.modelProviderRegistry!;
-        const selection = workflow?.getSmallModel?.();
+        const selection = workflow?.getSmallModel?.() ?? context.defaultModelConfig;
         if (selection?.ownerPeerId && selection.ownerPeerId !== this.localNodeId) {
           const remote = await context.resolvePeerModelRoute?.(selection);
           if (!remote) throw new Error('peer_model_route_unavailable');
@@ -250,8 +259,6 @@ export class MobileAgentLoopService {
       modelProviderRegistry: modelProviderRegistry ?? createMobileModelRegistry(modelRoute ? [{ provider: llmProvider, route: modelRoute }] : []),
       tools: createStubToolRegistry(),
       promptPlugins: new Map(),
-      syncAdapters: [],
-      network: { start: async () => {}, stop: async () => {} },
       logger: {
         debug() {},
         info() {},
@@ -282,6 +289,7 @@ export class MobileAgentLoopService {
         const resolvedDefinition = { ...definition, systemPrompt: definition.systemPrompt ?? '', tools: definition.tools ?? [], version: definition.version ?? '1' };
         if (!options?.conversationId) return resolvedDefinition;
         const metadata = await storage.getConversationMeta(options.conversationId);
+        if (metadata?.lifecycle && metadata.lifecycle.state !== 'active') return null;
         options.signal?.throwIfAborted();
         if (metadata && metadata.definitionId !== definitionId) throw new Error('conversation_definition_changed');
         const delta = metadata?.instanceDelta;
@@ -318,6 +326,20 @@ export class MobileAgentLoopService {
       runStateStore: storage,
       sha256Hex: mobileSha256Hex,
     });
+    this.unsubscribeInactive = storage.observeInactiveConversations(id => {
+      void this.stopConversation(id).catch((error: unknown) => {
+        console.warn('[MobileAgentLoop] Stop conversation', error);
+      });
+    });
+  }
+
+  private async stopConversation(id: string) {
+    this.recent.clear(id);
+    await this.goals.pauseConversation(id);
+    for (const active of this.activeRuns.values()) {
+      if (active.conversationId === id) await this.cancelActiveRun(active);
+    }
+    await this.runtime.cancelAgent(id);
   }
 
   /** UI and local continuation both inspect the effective admitted MJS workflow. */
@@ -343,7 +365,35 @@ export class MobileAgentLoopService {
   }
 
   public preparePromptPreview(conversationId: string, inputText: string | undefined, signal: AbortSignal) {
-    return prepareAgentExecutionModelRequest(this.frameworkContext, { conversationId, inputText, signal, stream: false });
+    return this.runtime.preparePromptPreview({ conversationId, inputText, signal });
+  }
+
+  public getLatestModelRequest(conversationId: string) {
+    return this.isShuttingDown() ? undefined : this.recent.get(conversationId);
+  }
+
+  public async savePromptSource(conversationId: string, definitionId: string, prompts: PromptNode[], path: string[], text: string) {
+    const definition = getBuiltinLoopProfiles().find(item => item.id === definitionId) ?? await this.storage.getAgentDefinition(definitionId);
+    const meta = await this.storage.getConversationMeta(conversationId);
+    if (!definition || meta?.definitionId !== definitionId || (meta.lifecycle && meta.lifecycle.state !== 'active') || this.isShuttingDown()) {
+      throw new Error('conversation_definition_changed');
+    }
+    const config = meta.instanceDelta?.agentFrameworkConfig;
+    if (config !== undefined && (!config || typeof config !== 'object' || Array.isArray(config))) throw new Error('invalid_prompt_config');
+    const current = config && 'prompts' in config ? config.prompts : definition.agentFrameworkConfig?.prompts;
+    if (JSON.stringify(current) !== JSON.stringify(prompts)) throw new Error('prompt_source_changed');
+    const updated = structuredClone(prompts);
+    const node = promptAtPath(updated, path);
+    if (!node) throw new Error('prompt_source_not_found');
+    node.text = text;
+    await this.storage.appendLocalEvent({
+      kind: 'metadataPatch',
+      conversationId,
+      eventId: this.idFactory('prompt-source'),
+      originNodeId: this.localNodeId,
+      timestamp: Date.now(),
+      patch: { instanceDelta: { ...meta.instanceDelta, agentFrameworkConfig: { ...config, prompts: updated } } },
+    });
   }
 
   public async getConversationModelParameters(conversationId: string): Promise<ConversationModelParameters> {
@@ -361,7 +411,7 @@ export class MobileAgentLoopService {
     if (selection.ownerPeerId && selection.ownerPeerId !== this.localNodeId) {
       const route = await this.frameworkContext.resolvePeerModelRoute?.(selection);
       if (!route) throw new Error('peer_model_route_unavailable');
-      return { selection, model: resolveMobileCatalogModel(selection.providerId, route.wireModelId) };
+      return { selection, model: route.catalogModel ?? resolveMobileCatalogModel(selection.providerId, route.wireModelId) };
     }
     const route = this.frameworkContext.modelProviderRegistry?.resolve(selection.providerId, selection.modelId);
     const model = this.modelProviderRegistry?.getCatalogModel
@@ -554,7 +604,13 @@ export class MobileAgentLoopService {
     );
   }
 
-  public async continueConversation(conversationId: string, requestId: string, signal?: AbortSignal, modelConfig?: AgentModelConfig): Promise<SendMessageResult> {
+  public async continueConversation(
+    conversationId: string,
+    requestId: string,
+    signal?: AbortSignal,
+    modelConfig?: AgentModelConfig,
+    onAccepted?: () => void,
+  ): Promise<SendMessageResult> {
     signal?.throwIfAborted();
     const page = await this.storage.getMessagePage(conversationId, { limit: 1, maxBytes: 256 * 1024 });
     if (page.reset || !page.items.length) throw new Error('conversation_continue_unavailable');
@@ -564,6 +620,7 @@ export class MobileAgentLoopService {
       requestId,
       () => this.runtime.continueConversation({ conversationId, requestId, requestPeerId: this.localNodeId, ...(modelConfig && { modelConfig }) }),
       signal,
+      onAccepted,
     );
   }
 
@@ -571,6 +628,7 @@ export class MobileAgentLoopService {
     conversationId: string,
     options: RetryMessageOptions,
     signal?: AbortSignal,
+    onAccepted?: () => void,
   ): Promise<SendMessageResult> {
     if (
       conversationId.trim() === '' ||
@@ -593,6 +651,7 @@ export class MobileAgentLoopService {
           requestPeerId: this.localNodeId,
         })).handle,
       signal,
+      onAccepted,
     );
   }
 
@@ -812,8 +871,10 @@ export class MobileAgentLoopService {
       throw new AggregateError(failures, 'mobile_agent_shutdown_cancel_failed');
     }
 
+    this.unsubscribeInactive();
     this.inbox.dispose();
     await this.runtime.dispose();
+    this.recent.clear();
     for (const unsubscribe of this.progressSubscriptions.values()) unsubscribe();
     this.progressSubscriptions.clear();
     this.onMessageCallbacks.clear();
