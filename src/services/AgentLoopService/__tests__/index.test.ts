@@ -101,11 +101,13 @@ jest.mock('memeloop/mobile', () => ({
       subscribeToUpdates: () => () => undefined,
     };
   },
-  getBuiltinLoopProfiles: () => [{
+  toStoredPersona: jest.requireActual<typeof import('memeloop/mobile')>('memeloop/mobile').toStoredPersona,
+  getBuiltinPersonas: () => [{
     id: 'memeloop:general-assistant',
     name: 'General Assistant',
     description: '',
-    tools: [],
+    scriptReference: { kind: 'builtin', id: 'builtin:agent-tool-loop/default' },
+    contributions: { prompts: [] },
     version: '1',
   }],
 }));

@@ -183,8 +183,8 @@ jobs:
         uses: softprops/action-gh-release@v1
         if: startsWith(github.ref, 'refs/tags/')
         with:
-          draft: false
-          prerelease: true
+          # The Android and iOS jobs attach files to the same draft. Publish once all assets are verified.
+          draft: true
           generate_release_notes: false
           files: /tmp/ios-artifacts/TidGi.ipa
         env:

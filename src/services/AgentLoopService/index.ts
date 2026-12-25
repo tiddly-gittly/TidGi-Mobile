@@ -23,7 +23,6 @@ import {
   createAttachmentImageToolHost,
   createConversationInboxCoordinator,
   createMemeLoopRuntime,
-  getBuiltinLoopProfiles,
   GoalCoordinator,
   isConversationInboxDisabled,
   LatestModelRequests,
@@ -31,6 +30,7 @@ import {
   resolveAgentModelConfig,
   resolveAgentModelRoute,
   sameModelSelection,
+  toStoredPersona,
 } from 'memeloop/mobile';
 import { createMobileScriptWorkerSession } from './scriptWorkers';
 
@@ -40,7 +40,7 @@ import { createSecureDurableId, type DurableIdFactory } from '../SecureIdService
 import { initializeMobileGoalLifecycle } from './goalLifecycle';
 import { createMobileToolRegistry } from './mobileTools';
 import { createMobileModelRegistry, type MobileModelRegistry, resolveMobileCatalogModel } from './modelRoutes';
-import { mobileInstanceDelta, resolveMobilePersona } from './persona';
+import { mobileInstanceDelta, mobileProfile, resolveMobilePersona } from './persona';
 import { promptAtPath } from './promptSource';
 
 export interface SendMessageResult {
@@ -270,8 +270,7 @@ export class MobileAgentLoopService {
       },
       resolveAgentDefinition: async (definitionId, options) => {
         options?.signal?.throwIfAborted();
-        const definition = getBuiltinLoopProfiles().find(candidate => candidate.id === definitionId) ??
-          await storage.getAgentDefinition(definitionId);
+        const definition = await mobileProfile(storage, definitionId);
         if (!definition) return null;
         if (!options?.conversationId) return resolveMobilePersona(definition);
         const metadata = await storage.getConversationMeta(options.conversationId);
@@ -363,33 +362,44 @@ export class MobileAgentLoopService {
   }
 
   public async savePromptSource(conversationId: string, definitionId: string, prompts: PromptNode[], path: string[], text: string) {
-    const definition = getBuiltinLoopProfiles().find(item => item.id === definitionId) ?? await this.storage.getAgentDefinition(definitionId);
+    const updated = structuredClone(prompts);
+    const node = promptAtPath(updated, path);
+    if (!node) throw new Error('prompt_source_not_found');
+    node.text = text;
+    await this.savePromptTree(conversationId, definitionId, prompts, updated, path[0] === 'promptTrees' ? path[1] : undefined);
+  }
+
+  public async savePromptTree(conversationId: string, definitionId: string, prompts: PromptNode[], updated: PromptNode[], slot?: string) {
+    const definition = await mobileProfile(this.storage, definitionId);
     const meta = await this.storage.getConversationMeta(conversationId);
     if (!definition || meta?.definitionId !== definitionId || (meta.lifecycle && meta.lifecycle.state !== 'active') || this.isShuttingDown()) {
       throw new Error('conversation_definition_changed');
     }
     const delta = mobileInstanceDelta(meta.instanceDelta);
     const config = delta.agentFrameworkConfig;
-    const current = resolveMobilePersona(definition, delta).agentFrameworkConfig?.prompts;
+    const effective = resolveMobilePersona(definition, delta).agentFrameworkConfig;
+    const current = slot === undefined ? effective?.prompts ?? [] : effective?.promptTrees?.[slot];
     if (JSON.stringify(current) !== JSON.stringify(prompts)) throw new Error('prompt_source_changed');
-    const updated = structuredClone(prompts);
-    const node = promptAtPath(updated, path);
-    if (!node) throw new Error('prompt_source_not_found');
-    node.text = text;
-    await this.storage.appendLocalEvent({
-      kind: 'metadataPatch',
-      conversationId,
-      eventId: this.idFactory('prompt-source'),
-      originNodeId: this.localNodeId,
-      timestamp: Date.now(),
-      patch: { instanceDelta: { ...delta, agentFrameworkConfig: { ...config, prompts: updated } } },
-    });
+    const update = slot === undefined ? { prompts: updated } : { promptTrees: { ...config?.promptTrees, [slot]: updated } };
+    toStoredPersona({ contributions: update });
+    await this.storage.appendPromptEdit(
+      {
+        kind: 'metadataPatch',
+        conversationId,
+        eventId: this.idFactory('prompt-source'),
+        originNodeId: this.localNodeId,
+        timestamp: Date.now(),
+        patch: { instanceDelta: { ...delta, agentFrameworkConfig: { ...config, ...update } } },
+      },
+      definitionId,
+      meta.instanceDelta,
+    );
   }
 
   public async getConversationModelParameters(conversationId: string): Promise<ConversationModelParameters> {
     const meta = await this.storage.getConversationMeta(conversationId);
     if (!meta) throw new Error('mobile_conversation_not_found');
-    const definition = getBuiltinLoopProfiles().find(profile => profile.id === meta.definitionId) ?? await this.storage.getAgentDefinition(meta.definitionId);
+    const definition = await mobileProfile(this.storage, meta.definitionId);
     const override = meta.instanceDelta?.modelConfig;
     if (override !== undefined) assertAgentModelConfig(override);
     if (!definition && !override) throw new Error('mobile_agent_definition_not_found');

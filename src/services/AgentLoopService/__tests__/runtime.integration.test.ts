@@ -786,8 +786,19 @@ describe('Mobile real MemeLoop runtime without WebCrypto', () => {
       const path = ['prompts', prompts[0].id];
       await service.savePromptSource(id, definitionId, prompts, path, 'new local source');
       await expect(service.savePromptSource(id, definitionId, prompts, path, 'stale')).rejects.toThrow('prompt_source_changed');
+      const edited = (await service.preparePromptPreview(id, undefined, new AbortController().signal)).definition.agentFrameworkConfig!.prompts;
+      await expect(service.savePromptTree(id, definitionId, edited, [{ id: 'duplicate' }, { id: 'duplicate' }])).rejects.toThrow();
+      const nested = [{
+        id: 'message',
+        role: 'system' as const,
+        children: [{ id: 'first', text: 'NESTED ' }, { id: 'hidden', text: 'HIDDEN', enabled: false }, { id: 'last', text: 'MARKER' }],
+      }];
+      await service.savePromptTree(id, definitionId, edited, nested);
+      const rebuilt = await service.preparePromptPreview(id, undefined, new AbortController().signal);
+      expect(JSON.stringify(rebuilt.prepared.request.messages)).toContain('NESTED MARKER');
+      expect(JSON.stringify(rebuilt.prepared.request.messages)).not.toContain('HIDDEN');
       expect(await storage.getConversationMeta(id)).toMatchObject({
-        instanceDelta: { modelConfig: before?.instanceDelta?.modelConfig, agentFrameworkConfig: { prompts: [{ text: 'new local source' }], plugins: [] } },
+        instanceDelta: { modelConfig: before?.instanceDelta?.modelConfig, agentFrameworkConfig: { prompts: nested, plugins: [] } },
       });
       expect(service.getLatestModelRequest(id)).toBe(sent);
       expect(requests).toHaveLength(2);

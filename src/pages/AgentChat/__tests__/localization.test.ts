@@ -73,12 +73,30 @@ describe('AgentChat localization coverage', () => {
     'LoadMoreDetails',
     'NoDetails',
     'Attachment',
+    'AttachmentAlt',
+    'OpenAttachment',
+    'OpeningAttachment',
+    'RetryAttachment',
+    'AttachmentOpenFailed',
+    'AttachmentLoadFailed',
     'DetailTruncated',
     'ExportFullMessage',
     'Close',
     'TruncatedMessage',
     'DiagnosticId',
   ] as const;
+  it.each(
+    [
+      [zhCN, '工作流'],
+      [en, 'workflow'],
+      [ja, 'ワークフロー'],
+    ] as const,
+  )('uses consistent workflow terms for the selector, settings and device transfers', (translation, term) => {
+    const { Label, Title, Builtin } = translation.Workflow;
+    for (const label of [Label, Title, Builtin, translation.DeviceNetwork.SyncWorkflow]) {
+      expect(label.toLowerCase()).toContain(term);
+    }
+  });
   const timelineLabelKeys = [
     'TimelineNavigation',
     'TimelineTurn',

@@ -1,8 +1,12 @@
 import { getDocumentAsync } from 'expo-document-picker';
-import { File } from 'expo-file-system';
+import { Directory, File } from 'expo-file-system';
+import { copyAsync } from 'expo-file-system/legacy';
+import { shareAsync } from 'expo-sharing';
 import type { AttachmentReference, ConversationEvent } from 'memeloop/mobile';
 
+import { presentMobileAttachment } from '../attachmentAccess';
 import {
+  createMobileAttachmentOpener,
   createMobileVisibleAttachmentLoader,
   MOBILE_COMPOSER_ATTACHMENT_MAX_BYTES,
   pickMobileAttachment,
@@ -11,7 +15,9 @@ import {
 } from '../attachmentAdapter';
 
 jest.mock('expo-document-picker', () => ({ getDocumentAsync: jest.fn() }));
-jest.mock('expo-file-system', () => ({ File: jest.fn(), Paths: { cache: { uri: 'file:///cache/' } } }));
+jest.mock('expo-file-system', () => ({ Directory: jest.fn(), File: jest.fn(), Paths: { cache: { uri: 'file:///cache/' } } }));
+jest.mock('expo-file-system/legacy', () => ({ copyAsync: jest.fn() }));
+jest.mock('expo-sharing', () => ({ shareAsync: jest.fn() }));
 jest.mock('@memeloop/react-ui/native', () => ({
   isSafeRasterImageMimeType: (value: unknown) => typeof value === 'string' && ['image/avif', 'image/gif', 'image/jpeg', 'image/png', 'image/webp'].includes(value),
 }));
@@ -213,7 +219,120 @@ describe('Mobile Agent attachment adapter', () => {
       revision: 'revision',
     });
     expect(storage.getConversationEventById).toHaveBeenCalledWith('conversation', 'message', { signal: request.signal });
-    expect(storage.conversationReferencesAttachment).toHaveBeenCalledWith('conversation', attachment.contentHash, { signal: request.signal });
+    expect(storage.conversationReferencesAttachment).toHaveBeenCalledWith('conversation', attachment.contentHash, { messageId: 'message', signal: request.signal });
+  });
+
+  it('lists standalone assistant artifacts and large images from durable parts without opening files', async () => {
+    const html = { ...reference(), filename: 'report.html', mimeType: 'text/html' };
+    const video = { ...reference('b'), filename: 'demo.mp4', mimeType: 'video/mp4', size: 2 ** 31 - 1 };
+    const image = { ...reference('c'), size: 32 * 1024 * 1024 };
+    const stored = event(html);
+    if (stored.kind !== 'message') throw new Error('expected message');
+    const storage = {
+      conversationReferencesAttachment: jest.fn().mockResolvedValue(true),
+      getConversationEventById: jest.fn().mockResolvedValue({
+        ...stored,
+        message: {
+          ...stored.message,
+          role: 'assistant',
+          parts: [{ type: 'text', text: 'Artifact' }, ...[html, video, image].map(attachment => ({ type: 'attachment', attachment }))],
+        },
+      }),
+      getVerifiedAttachmentFileUri: jest.fn(),
+    };
+    const recover = jest.fn();
+    const load = createMobileVisibleAttachmentLoader(storage);
+    const request = { ...hydrationRequest(html), referencesOmitted: true, references: [] };
+    await expect(load(request)).resolves.toMatchObject({ attachments: [], files: [html, video, image] });
+    await expect(load({ ...request, maxCount: 2 })).resolves.toMatchObject({ files: [html, video] });
+    await expect(load({ ...request, referencesOmitted: false, references: [video] })).resolves.toMatchObject({ files: [video] });
+    expect(storage.getVerifiedAttachmentFileUri).not.toHaveBeenCalled();
+    expect(recover).not.toHaveBeenCalled();
+    const automatic = createMobileVisibleAttachmentLoader(storage, recover);
+    const visible = { ...request, maxCount: 2 };
+    await expect(automatic(visible)).resolves.toMatchObject({ attachments: [], files: [html, video] });
+    expect(recover).toHaveBeenCalledTimes(2);
+    expect(recover).toHaveBeenNthCalledWith(1, visible, html);
+    expect(recover).toHaveBeenNthCalledWith(2, visible, video);
+    expect(storage.getVerifiedAttachmentFileUri).not.toHaveBeenCalled();
+  });
+
+  it('recovers only visible small images, keeps offline images retryable, and reuses a verified local file on click', async () => {
+    const attachment = reference();
+    const request = hydrationRequest(attachment);
+    const local = { reference: attachment, uri: 'file:///private/verified' };
+    const storage = {
+      conversationReferencesAttachment: jest.fn().mockResolvedValue(true),
+      getConversationEventById: jest.fn().mockResolvedValue(event(attachment)),
+      getVerifiedAttachmentFileUri: jest.fn().mockResolvedValue(null),
+    };
+    const recover = jest.fn().mockRejectedValueOnce(new Error('offline')).mockImplementation(() => {
+      storage.getVerifiedAttachmentFileUri.mockResolvedValue(local);
+      return Promise.resolve();
+    });
+    const load = createMobileVisibleAttachmentLoader(storage, recover);
+    await expect(load(request)).resolves.toMatchObject({ attachments: [], files: [attachment] });
+    await expect(load(request)).resolves.toMatchObject({ attachments: [{ source: { kind: 'uri', uri: local.uri } }] });
+    const present = jest.fn();
+    await createMobileAttachmentOpener(storage, recover, present)({ ...request, reference: attachment });
+    expect(recover).toHaveBeenCalledTimes(2);
+    expect(present).toHaveBeenCalledWith(local.uri, attachment, request.signal);
+  });
+
+  it('checks the exact message and reference again on click and never opens revoked, cancelled or unverified downloads', async () => {
+    const attachment = { ...reference(), filename: 'clip.mp4', mimeType: 'video/mp4' };
+    const controller = new AbortController();
+    const request = { ...hydrationRequest(attachment, controller.signal), reference: attachment };
+    const storage = {
+      conversationReferencesAttachment: jest.fn().mockResolvedValue(true),
+      getConversationEventById: jest.fn().mockResolvedValue(event(attachment)),
+      getVerifiedAttachmentFileUri: jest.fn().mockResolvedValue(null),
+    };
+    const recover = jest.fn().mockResolvedValue(undefined);
+    const present = jest.fn();
+    const open = createMobileAttachmentOpener(storage, recover, present);
+    await expect(open({ ...request, identity: { ...request.identity, originNodeId: 'other' } })).rejects.toThrow('identity_mismatch');
+    await expect(open({ ...request, reference: { ...attachment, filename: 'other.mp4' } })).rejects.toThrow('reference_mismatch');
+    expect(recover).not.toHaveBeenCalled();
+    await expect(open(request)).rejects.toThrow('file_missing');
+    storage.getVerifiedAttachmentFileUri.mockResolvedValueOnce(null).mockResolvedValueOnce({ reference: attachment, uri: 'file:///private/object' });
+    storage.conversationReferencesAttachment.mockResolvedValueOnce(true).mockResolvedValueOnce(false);
+    await expect(open(request)).rejects.toThrow('not_owned');
+    recover.mockImplementationOnce(() => {
+      controller.abort(new Error('cancel download'));
+      return Promise.resolve();
+    });
+    await expect(open(request)).rejects.toThrow('cancel download');
+    expect(present).not.toHaveBeenCalled();
+  });
+
+  it('hands a named local copy to the system sheet, never remote URLs or an HTML payload', async () => {
+    const attachment = { ...reference(), filename: '报告.html', mimeType: 'text/html' };
+    const signal = new AbortController().signal;
+    const uri = 'file:///private/objects/verified';
+    const file = { uri: 'file:///cache/exports/report.html', exists: false, size: 0 };
+    jest.mocked(Directory).mockImplementation(() => ({ create: jest.fn() }) as unknown as Directory);
+    jest.mocked(File).mockImplementation(() => file as unknown as File);
+    jest.mocked(copyAsync).mockImplementation(() => {
+      file.exists = true;
+      file.size = attachment.size;
+      return Promise.resolve();
+    });
+    await expect(presentMobileAttachment('https://example.test/report.html', attachment, signal)).rejects.toThrow('invalid_object');
+    expect(copyAsync).not.toHaveBeenCalled();
+    await presentMobileAttachment(uri, attachment, signal);
+    expect(File).toHaveBeenCalledWith(expect.anything(), '报告.html');
+    expect(copyAsync).toHaveBeenCalledWith({ from: uri, to: file.uri });
+    expect(shareAsync).toHaveBeenCalledWith(file.uri, { dialogTitle: attachment.filename, mimeType: 'text/html' });
+    const controller = new AbortController();
+    file.exists = false;
+    jest.mocked(copyAsync).mockImplementationOnce(() => {
+      file.exists = true;
+      controller.abort(new Error('cancel export'));
+      return Promise.resolve();
+    });
+    await expect(presentMobileAttachment(uri, attachment, controller.signal)).rejects.toThrow('cancel export');
+    expect(shareAsync).toHaveBeenCalledTimes(1);
   });
 
   it('fails closed for wrong ownership, a changed durable reference and hash verification failure', async () => {

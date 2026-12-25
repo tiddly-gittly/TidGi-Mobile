@@ -2,6 +2,7 @@ import React from 'react';
 import { deviceNetworkService } from '../../../../services/DeviceNetworkService';
 import { DeviceNetworkSettings } from '../DeviceNetworkSettings';
 jest.mock('../ConversationDefaultSettings', () => ({ ConversationDefaultSettings: () => null }));
+jest.mock('../AttachmentCacheSettings', () => ({ AttachmentCacheSettings: () => null }));
 
 const mockRequestInvite = jest.fn(() => Promise.resolve());
 const mockRequestLocal = jest.fn(() => Promise.resolve({ status: 'pending' }));

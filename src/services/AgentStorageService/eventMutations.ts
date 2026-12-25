@@ -76,7 +76,11 @@ export class MobileEventMutations {
     await this.insertEventsIfAbsent(messages.map(messageToEvent));
   }
 
-  public async appendLocalEvent(draft: ConversationEventDraft, expectedIdleDefinitionId?: string): Promise<ConversationEvent> {
+  public async appendLocalEvent(
+    draft: ConversationEventDraft,
+    expectedIdleDefinitionId?: string,
+    deltaGuard?: { previous?: Record<string, unknown> },
+  ): Promise<ConversationEvent> {
     const normalizedDraft = normalizeLocalEventDraft(draft);
     let persisted: ConversationEvent | undefined;
     let previousRevision = '0';
@@ -85,8 +89,8 @@ export class MobileEventMutations {
     await this.context.mutate(async database => {
       if (expectedIdleDefinitionId !== undefined) {
         // Check the binding and run state under the same write transaction as the metadata patch.
-        const idle = await database.getFirstAsync(
-          `SELECT conversationId FROM conversations
+        const idle = await database.getFirstAsync<{ metadataJson: string }>(
+          `SELECT metadataJson FROM conversations
            WHERE conversationId = ? AND json_extract(metadataJson, '$.definitionId') = ?
            AND coalesce(json_extract(metadataJson, '$.executionPeerId'), ?) = ?
            AND coalesce(json_extract(metadataJson, '$.lifecycle.state'), 'active') = 'active'
@@ -94,6 +98,9 @@ export class MobileEventMutations {
           [draft.conversationId, expectedIdleDefinitionId, draft.originNodeId, draft.originNodeId, draft.conversationId],
         );
         if (!idle) throw new Error('mobile_conversation_workflow_changed_or_busy');
+        if (deltaGuard && JSON.stringify((parseJson(idle.metadataJson) as ConversationMeta).instanceDelta) !== JSON.stringify(deltaGuard.previous)) {
+          throw new Error('prompt_source_changed');
+        }
       }
       previousRevision = await this.context.readConversationRevision(database, normalizedDraft.conversationId);
       const previousLast = await database.getFirstAsync<CursorRow>(

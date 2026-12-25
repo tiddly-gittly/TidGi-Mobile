@@ -2,6 +2,7 @@ jest.mock('../lanDiscovery', () => ({ MobileLanDiscovery: jest.fn().mockImplemen
 jest.mock('../../AgentLoopService/localModelAccounts', () => ({}));
 jest.mock('../../ExternalAPIService/config', () => ({}));
 import type { DeviceConnectionGrant, TrustedDeviceRecord } from 'memeloop/device-network';
+import { AGENT_DEVICE_RPC_METHODS, ARTIFACT_STREAM_PROTOCOL } from 'memeloop/device-network/portable';
 
 const mockValues = new Map<string, string>();
 const mockTrusted = new Map<string, TrustedDeviceRecord>();
@@ -134,6 +135,21 @@ async function configureCloud() {
 }
 
 describe('outbound local and Cloud authorization parity', () => {
+  it('never uses a cloud grant for artifact streams or fallback attachment uploads', async () => {
+    await configureCloud();
+    mockTrusted.set('cloud', trusted('cloud', 'cloud-account'));
+    mockTrusted.set('desktop', trusted('desktop', 'local-pairing'));
+    mockTrusted.set('revoked', { ...trusted('revoked', 'local-pairing'), revokedAt: 1 });
+    const upload = { conversationId: 'chat', requestId: 'begin-file', filename: 'test.png', mimeType: 'image/png', totalBytes: 8 };
+    for (const peer of ['unknown', 'cloud', 'revoked']) {
+      await expect(service.openStream(peer, ARTIFACT_STREAM_PROTOCOL)).rejects.toThrow('device_not_trusted');
+      await expect(service.sendRpc(peer, AGENT_DEVICE_RPC_METHODS.beginAttachmentUpload, upload)).rejects.toThrow('device_not_trusted');
+    }
+    await expect(service.openStream('desktop', ARTIFACT_STREAM_PROTOCOL, { presentedGrant: grant(Date.now() + 10_000) })).rejects.toThrow('device_not_trusted');
+    await expect(service.openStream('desktop', ARTIFACT_STREAM_PROTOCOL)).resolves.toEqual({ stream: 'connected' });
+    await expect(service.sendRpc('desktop', AGENT_DEVICE_RPC_METHODS.beginAttachmentUpload, upload)).resolves.toEqual({ ok: true });
+    expect(mockCreateGrant).not.toHaveBeenCalled();
+  });
   it('binds model sharing to a specific local pairing, persists consent and revokes active streams', async () => {
     const sharing = createMobileModelSharing(peerId => mockTrusted.get(peerId));
     const revoke = jest.spyOn(sharing.handler, 'revoke');

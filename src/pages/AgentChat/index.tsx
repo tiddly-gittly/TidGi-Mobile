@@ -28,6 +28,7 @@ import {
   createConversationEditingAdapter,
   type Device,
   type GoalClient,
+  type MessageDetailPageRequest,
   type RemoteAgentExecutionTarget,
 } from 'memeloop/mobile';
 import { type FC, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
@@ -41,6 +42,7 @@ import { getActiveMobileAgentLoopService, type MobileAgentLoopService, observeAc
 import { getConfiguredMobileAgentLoopService } from '../../services/AgentLoopService/configuredRuntime';
 import { localizedMode } from '../../services/AgentLoopService/workflows';
 import { mobileAgentStorage } from '../../services/AgentStorageService';
+import { attachmentCacheBytes } from '../../services/AgentStorageService/attachmentCachePolicy';
 import { mobileConversationBindings } from '../../services/ConversationEntryService';
 import { selectConversationEntry } from '../../services/ConversationEntryService/entrySelection';
 import { deviceNetworkService } from '../../services/DeviceNetworkService';
@@ -49,7 +51,9 @@ import { createSecureDurableId } from '../../services/SecureIdService';
 import { useConfigStore } from '../../store/config';
 import { navigationReference } from '../../utils/RootNavigation';
 import { createMobileAgentSessionClients, type MobileAgentSessionClients, startMobileAgentSession } from './agentSessionClients';
+import { mobileAttachmentRecovery, presentMobileAttachment } from './attachmentAccess';
 import {
+  createMobileAttachmentOpener,
   createMobileVisibleAttachmentLoader,
   MOBILE_COMPOSER_ATTACHMENT_MAX_BYTES,
   pickMobileAttachment,
@@ -364,7 +368,7 @@ function AgentChatSessionView({
       },
     }), [controller, localPeerId, remoteClient, t]);
   const loadTextDetail = useMemo(() =>
-    createMessageTextDetailLoader(async (request, options) => {
+    createMessageTextDetailLoader(async (request: MessageDetailPageRequest, options) => {
       if (request.identity.conversationId !== conversationId) throw new Error('message_detail_conversation_mismatch');
       const local = await mobileAgentStorage.readMessageDetailPage(request, options);
       if (local !== null) return local;
@@ -384,7 +388,21 @@ function AgentChatSessionView({
       reader: mobileAgentStorage,
       signal: options.signal,
     }), [conversationId, t]);
-  const loadVisibleAttachments = useMemo(() => createMobileVisibleAttachmentLoader(mobileAgentStorage), []);
+  const autoDownloadAttachments = useConfigStore(state => state.autoDownloadAttachments);
+  const attachmentAccess = useMemo(() => {
+    const recover = mobileAttachmentRecovery(
+      mobileAgentStorage,
+      localPeerId,
+      remoteClient,
+      () => deviceNetworkService.listDevices(),
+      deviceNetworkService,
+      () => attachmentCacheBytes(useConfigStore.getState().attachmentCacheLimitMiB),
+    );
+    return {
+      loadVisibleAttachments: createMobileVisibleAttachmentLoader(mobileAgentStorage, autoDownloadAttachments ? recover : undefined),
+      openAttachment: createMobileAttachmentOpener(mobileAgentStorage, recover, presentMobileAttachment),
+    };
+  }, [autoDownloadAttachments, localPeerId, remoteClient]);
   const conversationMentions = useMemo(() => ({
     createRequestId: createPortableRequestId,
     search: async ({ query, limit, signal }: { query: string; limit: number; signal: AbortSignal }) => {
@@ -487,7 +505,7 @@ function AgentChatSessionView({
       const latestTurnId = await mobileAgentStorage.getLatestVisibleTurnId(conversationId);
       if (latestTurnId) await baseAdapter.retryTurn(latestTurnId);
     },
-    loadVisibleAttachments,
+    ...attachmentAccess,
     error: participantError ?? mainConversationError ?? sessionStartError ?? executionSnapshot.error ?? baseAdapter.error,
   }), [
     activeExecutionTargetId,
@@ -501,7 +519,7 @@ function AgentChatSessionView({
     executionSnapshot.error,
     executionSnapshot.status,
     executionTargets,
-    loadVisibleAttachments,
+    attachmentAccess,
     localPeerId,
     sessionStartError,
     setActiveExecutionTargetId,
@@ -539,6 +557,12 @@ function AgentChatSessionView({
     loadMoreDetails: t('AgentChat.LoadMoreDetails'),
     noDetails: t('AgentChat.NoDetails'),
     attachment: (filename: string) => t('AgentChat.Attachment', { filename }),
+    attachmentAlt: t('AgentChat.AttachmentAlt'),
+    openAttachment: t('AgentChat.OpenAttachment'),
+    openingAttachment: t('AgentChat.OpeningAttachment'),
+    retryAttachment: t('AgentChat.RetryAttachment'),
+    attachmentOpenFailed: t('AgentChat.AttachmentOpenFailed'),
+    attachmentLoadFailed: t('AgentChat.AttachmentLoadFailed'),
     addAttachment: t('AgentChat.AddAttachment'),
     replaceAttachment: (filename: string) => t('AgentChat.ReplaceAttachment', { filename }),
     removeAttachment: (filename: string) => t('AgentChat.RemoveAttachment', { filename }),

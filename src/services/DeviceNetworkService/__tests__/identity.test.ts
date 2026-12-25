@@ -16,6 +16,7 @@ const mockAcceptPairing = jest.fn(() => Promise.resolve());
 const mockRemoveTrustedDevice = jest.fn(() => Promise.resolve());
 const mockCreateIdentity = jest.fn();
 const mockSignIdentity = jest.fn();
+const mockTrustedDevice = jest.fn();
 
 jest.mock('expo-secure-store', () => ({
   deleteItemAsync: (key: string) => Promise.resolve(mockSecureValues.delete(key)),
@@ -43,7 +44,7 @@ jest.mock('@memeloop/libp2p/browser', () => {
       start: mockCoreStart,
       getMultiaddrs: mockMultiaddrs,
       listDevices: () => Promise.resolve([]),
-      getTrustedDevice: () => ({ trustMode: 'local-pairing', publicKeyMultibase: 'z-desktop' }),
+      getTrustedDevice: mockTrustedDevice,
       connectLocalPairedDevice: jest.fn(),
       requestLocalPairing: mockRequestLocalPairing,
       stop: mockCoreStop,
@@ -60,9 +61,11 @@ jest.mock('@memeloop/libp2p/browser', () => {
 }, { virtual: true });
 
 import { Libp2pDeviceNetworkService, type RawSeedDeviceIdentity } from '@memeloop/libp2p/browser';
+import { AGENT_DEVICE_RPC_METHODS } from 'memeloop/device-network';
 
-import { DeviceNetworkService, validateMobileIdentity } from '../index';
+import { mobileAgentStorage } from '../../AgentStorageService';
 import { mobileProfile, profileMethod } from '../deviceProfile';
+import { DeviceNetworkService, validateMobileIdentity } from '../index';
 
 const IDENTITY_KEY = 'device_network_identity_v1';
 
@@ -82,6 +85,7 @@ describe('Mobile device identity persistence', () => {
 
   beforeEach(() => {
     jest.clearAllMocks();
+    mockTrustedDevice.mockReturnValue({ trustMode: 'local-pairing', publicKeyMultibase: 'z-desktop' });
     mockSecureValues.clear();
     mockGetItem.mockReset();
     mockGetItem.mockImplementation((key: string) => Promise.resolve(mockSecureValues.get(key) ?? null));
@@ -119,6 +123,58 @@ describe('Mobile device identity persistence', () => {
     expect(profile).toHaveProperty('fingerprint', expect.stringMatching(/^[a-f0-9]{64}$/));
     await expect(mobileProfile(request)).resolves.toEqual(profile);
     await expect(mobileProfile({ ...request, remotePeerId: 'windows' })).resolves.not.toEqual(profile);
+  });
+
+  it('only serves attachment ranges for paired peers and main conversations without exposing agent execution', async () => {
+    const service = new DeviceNetworkService();
+    const meta = jest.spyOn(mobileAgentStorage, 'getConversationMeta').mockResolvedValue(null);
+    const referenced = jest.spyOn(mobileAgentStorage, 'conversationReferencesAttachment').mockResolvedValue(false);
+    const read = jest.spyOn(mobileAgentStorage, 'getAttachment').mockResolvedValue(null);
+    try {
+      await service.start();
+      const serviceOptions = jest.mocked(Libp2pDeviceNetworkService).mock.calls[0][0];
+      const handler = serviceOptions.rpcHandler!;
+      const provider = serviceOptions.artifactStream!;
+      const parameters = { conversationId: 'conversation', contentHash: `sha256:${'a'.repeat(64)}`, offset: 0 };
+      const signal = new AbortController().signal;
+      const request = { method: AGENT_DEVICE_RPC_METHODS.getAttachmentChunk, remotePeerId: 'desktop', parameters, signal };
+      const access = { remotePeerId: 'desktop', sessionId: parameters.conversationId, artifactId: parameters.contentHash, offset: 0, signal };
+      for (const peer of [undefined, { trustMode: 'cloud-account' }, { trustMode: 'local-pairing', revokedAt: 1 }, { trustMode: 'local-pairing', locallyUnpaired: true }]) {
+        mockTrustedDevice.mockReturnValue(peer);
+        await expect(handler(request)).rejects.toThrow('device_not_trusted');
+        await expect(service.sendRpc('desktop', request.method, parameters)).rejects.toThrow('device_not_trusted');
+      }
+      mockTrustedDevice.mockReturnValue({ trustMode: 'local-pairing' });
+      await expect(handler({ ...request, presentedGrant: {} as never })).rejects.toThrow('device_not_trusted');
+      await expect(handler({ ...request, method: AGENT_DEVICE_RPC_METHODS.runTurn })).rejects.toThrow();
+      await expect(handler({ ...request, parameters: { ...parameters, offset: -1 } })).rejects.toThrow();
+      expect(meta).not.toHaveBeenCalled();
+      await expect(handler(request)).rejects.toThrow('rpc_resource_not_found');
+      expect(referenced).not.toHaveBeenCalled();
+      meta.mockResolvedValue({ isUserInitiated: true } as NonNullable<Awaited<ReturnType<typeof mobileAgentStorage.getConversationMeta>>>);
+      await expect(handler(request)).rejects.toThrow('rpc_resource_not_found');
+      expect(read).not.toHaveBeenCalled();
+      referenced.mockResolvedValue(true);
+      await expect(handler(request)).resolves.toEqual({ found: false });
+      expect(read).toHaveBeenCalledWith(parameters.contentHash, { signal });
+      const conversation = { isUserInitiated: true, conversationId: parameters.conversationId } as NonNullable<Awaited<ReturnType<typeof mobileAgentStorage.getConversationMeta>>>;
+      meta.mockResolvedValue(conversation);
+      read.mockResolvedValue({ contentHash: parameters.contentHash, filename: 'empty.txt', mimeType: 'text/plain', size: 0 });
+      await expect(provider(access)).resolves.toMatchObject({ byteLength: 0 });
+      mockTrustedDevice.mockReturnValue({ trustMode: 'cloud-account' });
+      await expect(provider(access)).rejects.toThrow('device_not_trusted');
+      mockTrustedDevice.mockReturnValue({ trustMode: 'local-pairing' });
+      meta.mockResolvedValue({ ...conversation, isUserInitiated: false });
+      await expect(provider(access)).resolves.toBeUndefined();
+      meta.mockResolvedValue(conversation);
+      referenced.mockResolvedValue(false);
+      await expect(provider(access)).rejects.toThrow('rpc_resource_not_found');
+    } finally {
+      read.mockRestore();
+      referenced.mockRestore();
+      meta.mockRestore();
+      await service.stop();
+    }
   });
 
   it('accepts a valid identity and rejects corrupted or mismatched key material through the shared validator', async () => {

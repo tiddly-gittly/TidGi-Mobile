@@ -12,6 +12,8 @@ import {
 import { randomUUID } from 'expo-crypto';
 import * as SecureStore from 'expo-secure-store';
 import {
+  AGENT_DEVICE_RPC_METHODS,
+  assertAgentDeviceRpcRequest,
   assertDeviceRpcRequest,
   buildDeviceHeartbeatMessage,
   CloudDeviceFetchClient,
@@ -39,8 +41,9 @@ import {
   type TrustedDeviceRecord,
   WORKSPACE_IMPORT_RPC_REGISTRATIONS,
 } from 'memeloop/device-network';
+import { ARTIFACT_STREAM_PROTOCOL, createConversationArtifactProvider } from 'memeloop/device-network/portable';
 
-import { SettingsInbox, settingsOfferMethod } from 'memeloop/mobile';
+import { readConversationAttachmentChunk, SettingsInbox, settingsOfferMethod } from 'memeloop/mobile';
 import { useWorkspaceStore } from '../../store/workspace';
 import { mobileAgentStorage } from '../AgentStorageService';
 import { buildMobileCapabilities } from './capabilities';
@@ -300,6 +303,17 @@ export class DeviceNetworkService {
       trustStore: this.trustStore,
       rpcMethods: [...WORKSPACE_IMPORT_RPC_REGISTRATIONS, profileMethod, settingsOfferMethod],
       rpcHandler: async request => {
+        // This built-in agent method is already validated by the transport. Do not expose a runtime.
+        if (request.method === AGENT_DEVICE_RPC_METHODS.getAttachmentChunk) {
+          this.requireAttachmentPeer(request.remotePeerId, request.presentedGrant);
+          const { parameters, signal } = request;
+          assertAgentDeviceRpcRequest(request.method, parameters);
+          const meta = await mobileAgentStorage.getConversationMeta(parameters.conversationId, { signal });
+          if (!meta?.isUserInitiated || (meta.lifecycle && meta.lifecycle.state !== 'active')) throw new Error('rpc_resource_not_found');
+          const result = await readConversationAttachmentChunk(mobileAgentStorage, parameters, { signal });
+          this.requireAttachmentPeer(request.remotePeerId, request.presentedGrant);
+          return result;
+        }
         if (request.method !== settingsOfferMethod.method) return mobileProfile(request);
         const peer = this.core?.getTrustedDevice(request.remotePeerId);
         if (request.presentedGrant || peer?.trustMode !== 'local-pairing' || peer.revokedAt !== undefined) throw new Error('device_not_trusted');
@@ -311,6 +325,10 @@ export class DeviceNetworkService {
       enableMdns: false,
       syncStorage: mobileAgentStorage,
       modelHandler: this.modelSharing.handler,
+      artifactStream: createConversationArtifactProvider(mobileAgentStorage, async (peerId, conversationId) => {
+        this.requireAttachmentPeer(peerId);
+        return (await mobileAgentStorage.getConversationMeta(conversationId))?.isUserInitiated === true;
+      }),
     });
     this.standardCloudAdapter = this.createStandardCloudAdapter();
     try {
@@ -661,6 +679,10 @@ export class DeviceNetworkService {
     options: DeviceStreamOptions = {},
   ): Promise<MemeLoopDuplexStream> {
     const core = this.requireCore();
+    if (protocol === ARTIFACT_STREAM_PROTOCOL) {
+      this.requireAttachmentPeer(peerId, options.presentedGrant);
+      return core.openStream(peerId, protocol, { signal: options.signal });
+    }
     if (protocol === WIKI_GIT_PROTOCOL) {
       if (!locallyPairedRecord(core.getTrustedDevice(peerId))) throw new Error('wiki_git_local_pairing_required');
       return core.openStream(peerId, protocol, { signal: options.signal });
@@ -674,6 +696,11 @@ export class DeviceNetworkService {
     return core.openStream(peerId, protocol, { ...options, presentedGrant });
   }
 
+  private requireAttachmentPeer(peerId: string, grant?: DeviceConnectionGrant): void {
+    const peer = locallyPairedRecord(this.core?.getTrustedDevice(peerId));
+    if (grant || !peer || peer.revokedAt !== undefined || peer.locallyUnpaired) throw new Error('device_not_trusted');
+  }
+
   public async sendRpc<T>(
     peerId: string,
     method: string,
@@ -682,6 +709,16 @@ export class DeviceNetworkService {
   ): Promise<T> {
     const core = this.requireCore();
     assertDeviceRpcRequest(method, parameters, [...WORKSPACE_IMPORT_RPC_REGISTRATIONS, settingsOfferMethod]);
+    if (
+      method === AGENT_DEVICE_RPC_METHODS.getAttachmentChunk || method === AGENT_DEVICE_RPC_METHODS.beginAttachmentUpload ||
+      method === AGENT_DEVICE_RPC_METHODS.uploadAttachmentChunk || method === AGENT_DEVICE_RPC_METHODS.commitAttachmentUpload
+    ) {
+      this.requireAttachmentPeer(peerId, options.presentedGrant);
+      // Never acquire a cloud grant for file transfer, even if the trust record changes mid-call.
+      const result = await core.sendRpc<T>(peerId, method, parameters, { signal: options.signal });
+      this.requireAttachmentPeer(peerId);
+      return result;
+    }
     const parametersRecord = parameters !== null && typeof parameters === 'object' && !Array.isArray(parameters)
       ? parameters as Record<string, unknown>
       : undefined;

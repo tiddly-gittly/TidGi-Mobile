@@ -1,6 +1,33 @@
-import type { AgentDefinition, LoopProfile } from 'memeloop/mobile';
+import { type AgentDefinition, getBuiltinPersonas, type LoopProfile, type Persona, type PersonaContributions, toStoredPersona } from 'memeloop/mobile';
+import type { MobileAgentStorage } from '../AgentStorageService';
 
 type FrameworkOverrides = Partial<NonNullable<LoopProfile['agentFrameworkConfig']>>;
+
+// Descriptions are optional when authoring a preset, but the loop runner requires nonblank text.
+function personaDescription({ name, description }: { name: string; description?: string }) {
+  return description?.trim() || name;
+}
+
+/** Keep one editable tree; the SDK projects it onto the existing storage schema. */
+export function storedMobilePersona(persona: Omit<Persona, 'description'> & { description?: string }): LoopProfile {
+  return { ...toStoredPersona(persona), description: personaDescription(persona) };
+}
+
+export function builtinMobilePersonas(): LoopProfile[] {
+  return getBuiltinPersonas().map(storedMobilePersona);
+}
+
+export async function mobileProfile(storage: Pick<MobileAgentStorage, 'getAgentDefinition'>, id: string) {
+  const builtin = getBuiltinPersonas().find(item => item.id === id);
+  if (builtin) return storedMobilePersona(builtin);
+  const stored = await storage.getAgentDefinition(id);
+  return stored ? toStoredPersona(stored) : null;
+}
+
+export function personaContributions(config?: FrameworkOverrides): PersonaContributions {
+  const { prompts, promptTrees, settings } = config ?? {};
+  return { ...(prompts && { prompts }), ...(promptTrees && { promptTrees }), ...(settings && { settings }) };
+}
 
 const legacyToolIds = new Map([
   ['builtin:conversation-send', 'conversation_send'],
@@ -66,7 +93,7 @@ export function resolveMobilePersona(
   delta?: Record<string, unknown>,
   options: { disabledTools?: string[]; unavailableTools?: readonly string[] } = {},
 ) {
-  const { agentFrameworkID, agentFrameworkConfig, ...persona } = profile;
+  const { agentFrameworkID, agentFrameworkConfig, ...persona } = toStoredPersona(profile);
   const loopId = profile.loopId ?? legacyLoopId(agentFrameworkID);
   const base = frameworkOverrides(agentFrameworkConfig);
   const overrides = frameworkOverrides(delta?.agentFrameworkConfig, options.disabledTools);
@@ -85,6 +112,8 @@ export function resolveMobilePersona(
       prompts: systemPrompt ? [{ id: 'system', role: 'system' as const, text: systemPrompt }] : [],
       ...base,
       ...overrides,
+      ...(overrides?.promptTrees && { promptTrees: { ...base?.promptTrees, ...overrides.promptTrees } }),
+      ...(overrides?.settings && { settings: { ...base?.settings, ...overrides.settings } }),
       // Nested script calls also build prompt hooks. Host tool switches aren't prompt plugins.
       plugins: (overrides?.plugins ?? base?.plugins ?? []).filter(plugin => !disabled.has(plugin.toolId) && !nativeTools.has(plugin.toolId)),
       ...(disabled.size > 0 && { disabledTools: [...disabled] }),
@@ -92,6 +121,7 @@ export function resolveMobilePersona(
     : undefined;
   return {
     ...persona,
+    description: personaDescription(persona),
     ...(loopId && { loopId }),
     systemPrompt,
     tools: (profile.tools ?? []).filter(id => id !== 'fullReplacement'),

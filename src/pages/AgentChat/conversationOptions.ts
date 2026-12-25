@@ -1,6 +1,6 @@
-import { type AgentDeviceRpcClient, getBuiltinLoopProfiles } from 'memeloop/mobile';
+import type { AgentDeviceRpcClient } from 'memeloop/mobile';
 import type { MobileAgentLoopService } from '../../services/AgentLoopService';
-import { isPersonaTool, mobileInstanceDelta, resolveMobilePersona } from '../../services/AgentLoopService/persona';
+import { isPersonaTool, mobileInstanceDelta, mobileProfile, personaContributions, resolveMobilePersona } from '../../services/AgentLoopService/persona';
 import type { MobileAgentStorage } from '../../services/AgentStorageService';
 
 export async function readConversationOptions(
@@ -16,7 +16,7 @@ export async function readConversationOptions(
   const config = mobileInstanceDelta(meta.instanceDelta).agentFrameworkConfig;
   const disabledTools = meta.disabledTools ?? config?.disabledTools ?? [];
   // Renaming must also work offline, without a model or an available execution host.
-  const profile = client ? undefined : getBuiltinLoopProfiles().find(item => item.id === definitionId) ?? await storage.getAgentDefinition(definitionId);
+  const profile = client ? undefined : await mobileProfile(storage, definitionId);
   signal.throwIfAborted();
   const groups = client
     ? await client.getConversationToolGroups({ conversationId }, { signal }).then(result => result.groups).catch(() => [])
@@ -32,7 +32,8 @@ export async function readConversationOptions(
   if (profile) {
     for (const id of resolveMobilePersona(profile).agentFrameworkConfig?.disabledTools ?? []) tools.delete(id);
   }
-  return { conversationId, definitionId, title, tools: [...tools], disabledTools, initial: { title, disabledTools } };
+  const template = profile ? { definitionId, ...personaContributions(resolveMobilePersona(profile, meta.instanceDelta).agentFrameworkConfig) } : undefined;
+  return { conversationId, definitionId, title, tools: [...tools], disabledTools, template, initial: { title, disabledTools } };
 }
 
 export type ConversationOptions = Awaited<ReturnType<typeof readConversationOptions>>;

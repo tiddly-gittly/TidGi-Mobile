@@ -1,11 +1,11 @@
 import { sha256 } from '@noble/hashes/sha2';
 import { bytesToHex } from '@noble/hashes/utils';
 import { Buffer } from 'buffer';
-import { ATTACHMENT_UPLOAD_LIMITS, type AttachmentReference, type ConversationReadCallOptions } from 'memeloop';
+import type { AttachmentReference, ConversationReadCallOptions } from 'memeloop';
 import { type MobileAttachmentFileStore } from './attachmentFileStore';
 import { type AgentSqlDatabase } from './storagePort';
 import type { AttachmentFileObjectRow } from './storageShared';
-import { assertAttachmentContentHash, MOBILE_ATTACHMENT_CHUNK_BYTES, mobileAttachmentSha256, parseJson } from './storageShared';
+import { assertAttachmentContentHash, MOBILE_ATTACHMENT_CHUNK_BYTES, parseJson } from './storageShared';
 
 interface MobileAttachmentReaderContext {
   database(): Promise<AgentSqlDatabase>;
@@ -23,7 +23,7 @@ export class MobileAttachmentReader {
       'SELECT referenceJson, fileUri FROM attachment_file_objects WHERE contentHash = ?',
       [contentHash],
     );
-    if (fileRow) {
+    if (fileRow && this.context.attachmentFiles().exists(fileRow.fileUri)) {
       options.signal?.throwIfAborted();
       return parseJson(fileRow.referenceJson) as AttachmentReference;
     }
@@ -53,6 +53,7 @@ export class MobileAttachmentReader {
       reference.contentHash !== contentHash ||
       !this.context.attachmentFiles().isPublishedObject(row.fileUri, contentHash)
     ) throw new Error('mobile_attachment_object_not_owned');
+    if (!this.context.attachmentFiles().exists(row.fileUri)) return null;
     if (!await this.verifyAttachmentFile(row, contentHash, options.signal)) {
       throw new Error('mobile_attachment_hash_mismatch');
     }
@@ -62,6 +63,8 @@ export class MobileAttachmentReader {
 
   public async saveAttachment(reference: AttachmentReference, bytes: Uint8Array): Promise<void> {
     await this.context.mutate(async database => {
+      // A locally generated file can have the same bytes as an earlier download.
+      await database.runAsync('DELETE FROM attachment_download_cache WHERE contentHash = ?', [reference.contentHash]);
       await database.runAsync(
         `INSERT INTO attachments (contentHash, referenceJson, data) VALUES (?, ?, ?)
          ON CONFLICT(contentHash) DO UPDATE SET referenceJson = excluded.referenceJson, data = excluded.data`,
@@ -107,23 +110,26 @@ export class MobileAttachmentReader {
       'SELECT referenceJson, fileUri FROM attachment_file_objects WHERE contentHash = ?',
       [contentHash],
     );
-    if (fileRow) {
+    if (fileRow && this.context.attachmentFiles().exists(fileRow.fileUri)) {
       const reference = parseJson(fileRow.referenceJson) as AttachmentReference;
       if (offset > reference.size) throw new Error('mobile_attachment_invalid_offset');
+      if (!this.context.attachmentFiles().isPublishedObject(fileRow.fileUri, contentHash)) throw new Error('mobile_attachment_object_not_owned');
       if (offset === reference.size) return new Uint8Array();
       const bytes = await this.context.attachmentFiles().read(fileRow.fileUri, offset, Math.min(maxBytes, reference.size - offset));
       options.signal?.throwIfAborted();
       return bytes;
     }
-    const row = await database.getFirstAsync<{ data: Uint8Array | string }>(
-      'SELECT data FROM attachments WHERE contentHash = ?',
-      [contentHash],
+    // Legacy rows may contain either SQLite BLOBs or base64 text. Only decode the requested window.
+    const row = await database.getFirstAsync<{ data: Uint8Array | string; size: number }>(
+      `SELECT CASE WHEN typeof(data) = 'text' THEN substr(data, ?, ?) ELSE substr(data, ?, ?) END AS data,
+              json_extract(referenceJson, '$.size') AS size FROM attachments WHERE contentHash = ?`,
+      [Math.floor(offset / 3) * 4 + 1, Math.ceil((offset % 3 + maxBytes) / 3) * 4, offset + 1, maxBytes, contentHash],
     );
     if (!row) return null;
-    const bytes = typeof row.data === 'string' ? new Uint8Array(Buffer.from(row.data, 'base64')) : new Uint8Array(row.data);
-    if (offset > bytes.byteLength) throw new Error('mobile_attachment_invalid_offset');
     options.signal?.throwIfAborted();
-    return bytes.slice(offset, offset + maxBytes);
+    if (offset > row.size) throw new Error('mobile_attachment_invalid_offset');
+    if (typeof row.data !== 'string') return new Uint8Array(row.data);
+    return Uint8Array.from(Buffer.from(row.data, 'base64').subarray(offset % 3, offset % 3 + maxBytes));
   }
 
   public async verifyAttachment(
@@ -137,28 +143,30 @@ export class MobileAttachmentReader {
       'SELECT referenceJson, fileUri FROM attachment_file_objects WHERE contentHash = ?',
       [contentHash],
     );
-    if (fileRow) return this.verifyAttachmentFile(fileRow, contentHash, options.signal);
-    const row = await database.getFirstAsync<{ data: Uint8Array | string; referenceJson: string }>(
-      'SELECT data, referenceJson FROM attachments WHERE contentHash = ?',
-      [contentHash],
-    );
-    if (!row) return false;
-    const reference = parseJson(row.referenceJson) as AttachmentReference;
-    const bytes = typeof row.data === 'string' ? new Uint8Array(Buffer.from(row.data, 'base64')) : new Uint8Array(row.data);
-    options.signal?.throwIfAborted();
-    return bytes.byteLength === reference.size && mobileAttachmentSha256(bytes) === contentHash;
+    if (fileRow && this.context.attachmentFiles().exists(fileRow.fileUri)) return this.verifyAttachmentFile(fileRow, contentHash, options.signal);
+    const reference = await this.getAttachment(contentHash, options);
+    if (!reference || reference.contentHash !== contentHash) return false;
+    const hasher = sha256.create();
+    let offset = 0;
+    do {
+      const chunk = await this.readAttachmentRange(contentHash, offset, MOBILE_ATTACHMENT_CHUNK_BYTES, options);
+      if (!chunk || (!chunk.length && offset < reference.size) || offset + chunk.length > reference.size) return false;
+      hasher.update(chunk);
+      offset += chunk.length;
+    } while (offset < reference.size);
+    return `sha256:${bytesToHex(hasher.digest())}` === contentHash;
   }
 
   public async conversationReferencesAttachment(
     conversationId: string,
     contentHash: string,
-    options: ConversationReadCallOptions = {},
+    options: ConversationReadCallOptions & { messageId?: string } = {},
   ): Promise<boolean> {
     options.signal?.throwIfAborted();
     const row = await (await this.context.database()).getFirstAsync<{ contentHash: string }>(
       `SELECT contentHash FROM conversation_attachment_references
-       WHERE conversationId = ? AND contentHash = ? LIMIT 1`,
-      [conversationId, contentHash],
+       WHERE conversationId = ? AND contentHash = ? AND (? IS NULL OR messageId = ?) LIMIT 1`,
+      [conversationId, contentHash, options.messageId ?? null, options.messageId ?? null],
     );
     options.signal?.throwIfAborted();
     return row !== null;
@@ -167,12 +175,18 @@ export class MobileAttachmentReader {
   public async hashAttachmentFile(uri: string, size: number, signal?: AbortSignal): Promise<string> {
     const hasher = sha256.create();
     let offset = 0;
+    let nextYield = 4 * 1024 * 1024;
     while (offset < size) {
       signal?.throwIfAborted();
       const bytes = await this.context.attachmentFiles().read(uri, offset, Math.min(MOBILE_ATTACHMENT_CHUNK_BYTES, size - offset));
       if (bytes.byteLength === 0) throw new Error('mobile_attachment_hash_read_stalled');
       hasher.update(bytes);
       offset += bytes.byteLength;
+      // Expo file handles read synchronously. Let the UI deliver cancellation during large hashes.
+      if (offset >= nextYield && offset < size) {
+        await new Promise<void>(resolve => setTimeout(resolve, 0));
+        nextYield = offset + 4 * 1024 * 1024;
+      }
     }
     signal?.throwIfAborted();
     return `sha256:${bytesToHex(hasher.digest())}`;
@@ -198,7 +212,8 @@ export class MobileAttachmentReader {
     assertAttachmentContentHash(reference.contentHash);
     if (
       reference.filename.trim() === '' || reference.mimeType.trim() === '' || !Number.isSafeInteger(reference.size) ||
-      reference.size < 0 || reference.size > ATTACHMENT_UPLOAD_LIMITS.totalBytes
+      // File-backed event objects may exceed upload limits. Keep offsets within signed 32-bit range.
+      reference.size < 0 || reference.size > 0x7FFF_FFFF
     ) throw new Error('mobile_attachment_invalid_reference');
   }
 

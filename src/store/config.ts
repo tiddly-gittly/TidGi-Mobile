@@ -3,11 +3,14 @@ import { ColorSchemeName } from 'react-native';
 import { create } from 'zustand';
 import { devtools, persist } from 'zustand/middleware';
 import { immer } from 'zustand/middleware/immer';
+import { DEFAULT_ATTACHMENT_CACHE_MIB } from '../services/AgentStorageService/attachmentCachePolicy';
 import { expoFileSystemStorage } from '../utils/expoFileSystemStorage';
 
 export interface ConfigState {
   /** Local-device chat entry. Undefined creates a new conversation on entry. */
   defaultConversationId?: string;
+  autoDownloadAttachments: boolean;
+  attachmentCacheLimitMiB: number;
   workflowSettings: Record<string, WorkflowSettings>;
   sharedModelShortcuts: Record<string, string[]>;
   smallModel?: AgentModelConfig;
@@ -34,6 +37,8 @@ export interface ConfigState {
 }
 const defaultConfig: ConfigState = {
   defaultConversationId: undefined,
+  autoDownloadAttachments: false,
+  attachmentCacheLimitMiB: DEFAULT_ATTACHMENT_CACHE_MIB,
   workflowSettings: {},
   sharedModelShortcuts: {},
   smallModel: undefined,

@@ -1,4 +1,5 @@
 import { lifecycleConversationIds, type MessageDetailPageRequest } from 'memeloop/mobile';
+import { MobileAttachmentCache } from './attachmentCache';
 import { MobileAttachmentReader } from './attachmentReader';
 import { MobileAttachmentSync } from './attachmentSync';
 import { MobileAttachmentUploads } from './attachmentUploads';
@@ -13,6 +14,7 @@ import { initializeAgentDatabase } from './initializeDatabase';
 import { MobileMessageDetails } from './messageDetails';
 import { MobileMessagePages } from './messagePages';
 import { MobileMessageWindow } from './messageWindow';
+import { personaSwitchDelta } from './personaSwitch';
 import { MobileRunStore } from './runStore';
 import { MobileTimelineProjection } from './timelineProjection';
 import { MobileTimelineQueries } from './timelineQueries';
@@ -81,7 +83,7 @@ export type { AgentSqlDatabase, AgentSqlDatabaseFactory, AgentSqlValue } from '.
 export { MOBILE_AGENT_DATABASE_NAME } from './storageShared';
 
 import type { LocalChatMessageDraft } from './storageShared';
-import { defaultDatabaseFactory, parseJson } from './storageShared';
+import { defaultDatabaseFactory, MOBILE_ATTACHMENT_CHUNK_BYTES, parseJson } from './storageShared';
 
 type ConversationIdentityPatch = Partial<Pick<ConversationMeta, 'title' | 'shortName'>>;
 const identityToolNamespace = 'metadata:identity-tool';
@@ -146,13 +148,19 @@ export class MobileAgentStorage implements FullAgentStorage, AtomicAgentRetrySto
     },
     database: () => this.database(),
   });
+  public readonly attachmentCache = new MobileAttachmentCache({
+    enqueueMutation: operation => this.enqueueMutation(operation),
+    database: () => this.database(),
+    attachmentFiles: () => this.attachmentFiles,
+  });
   private readonly attachmentUploads = new MobileAttachmentUploads({
     enqueueMutation: (operation) => this.enqueueMutation(operation),
     database: () => this.database(),
     idFactory: prefix => this.idFactory(prefix),
     attachmentFiles: () => this.attachmentFiles,
   });
-  private readonly attachmentSync = new MobileAttachmentSync({
+  private readonly attachmentStages = new MobileAttachmentSync({
+    reserveDownload: (database, reference, signal) => this.attachmentCache.reserve(database, reference, signal),
     enqueueMutation: (operation) => this.enqueueMutation(operation),
     assertMobileAttachmentReference: (reference) => {
       this.attachmentReader.assertMobileAttachmentReference(reference);
@@ -419,6 +427,7 @@ export class MobileAgentStorage implements FullAgentStorage, AtomicAgentRetrySto
           DELETE FROM agent_todos;
           DELETE FROM attachments;
           DELETE FROM attachment_file_objects;
+          DELETE FROM attachment_download_cache;
           DELETE FROM attachment_upload_operations;
           DELETE FROM attachment_uploads;
           DELETE FROM attachment_sync_stages;
@@ -512,16 +521,32 @@ export class MobileAgentStorage implements FullAgentStorage, AtomicAgentRetrySto
     return { updated, protectedFields };
   }
 
-  public async switchConversationWorkflow(conversationId: string, originNodeId: string, expectedDefinitionId: string, definitionId: string): Promise<void> {
+  public async appendPromptEdit(draft: ConversationEventDraft, definitionId: string, previous?: Record<string, unknown>): Promise<void> {
+    await this.eventMutations.appendLocalEvent(draft, definitionId, { previous });
+  }
+
+  public async switchConversationWorkflow(
+    conversationId: string,
+    originNodeId: string,
+    expectedDefinitionId: string,
+    definitionId: string,
+    confirmed?: Record<string, unknown>,
+  ): Promise<void> {
     if (definitionId === expectedDefinitionId) return;
-    await this.eventMutations.appendLocalEvent({
-      kind: 'metadataPatch',
-      conversationId,
-      originNodeId,
-      eventId: this.idFactory('mobile-workflow'),
-      timestamp: Date.now(),
-      patch: { definitionId },
-    }, expectedDefinitionId);
+    const previous = (await this.getConversationMeta(conversationId))?.instanceDelta;
+    const instanceDelta = personaSwitchDelta(previous, confirmed);
+    await this.eventMutations.appendLocalEvent(
+      {
+        kind: 'metadataPatch',
+        conversationId,
+        originNodeId,
+        eventId: this.idFactory('mobile-workflow'),
+        timestamp: Date.now(),
+        patch: { definitionId, ...(instanceDelta && { instanceDelta }) },
+      },
+      expectedDefinitionId,
+      { previous },
+    );
   }
 
   public async appendLocalEventsAtomic(
@@ -613,6 +638,19 @@ export class MobileAgentStorage implements FullAgentStorage, AtomicAgentRetrySto
     contentHash: string,
     options: ConversationReadCallOptions = {},
   ): Promise<{ reference: AttachmentReference; uri: string } | null> {
+    const file = await this.attachmentReader.getVerifiedAttachmentFileUri(contentHash, options);
+    if (file) return file;
+    // Older releases stored local bytes in SQLite. Promote on first use, never via a whole-file JS buffer.
+    const reference = await this.getAttachment(contentHash, options);
+    if (!reference) return null;
+    if (reference.contentHash !== contentHash) throw new Error('mobile_attachment_reference_conflict');
+    let offset = 0;
+    do {
+      const bytes = await this.readAttachmentRange(contentHash, offset, MOBILE_ATTACHMENT_CHUNK_BYTES, options);
+      if (!bytes || (!bytes.length && reference.size)) throw new Error('mobile_attachment_legacy_read_failed');
+      offset = await this.stageAttachmentChunk(reference, offset, bytes, options);
+    } while (offset < reference.size);
+    await this.commitStagedAttachment(contentHash, options);
     return this.attachmentReader.getVerifiedAttachmentFileUri(contentHash, options);
   }
 
@@ -639,14 +677,14 @@ export class MobileAgentStorage implements FullAgentStorage, AtomicAgentRetrySto
     data: Uint8Array,
     options: { signal?: AbortSignal } = {},
   ): Promise<number> {
-    return this.attachmentSync.stageAttachmentChunk(reference, offset, data, options);
+    return this.attachmentStages.stageAttachmentChunk(reference, offset, data, options);
   }
 
   public async commitStagedAttachment(
     contentHash: string,
     options: { signal?: AbortSignal } = {},
   ): Promise<void> {
-    await this.attachmentSync.commitStagedAttachment(contentHash, options);
+    await this.attachmentStages.commitStagedAttachment(contentHash, options);
     this.publishAttachmentArrival(contentHash);
   }
 
@@ -685,7 +723,7 @@ export class MobileAgentStorage implements FullAgentStorage, AtomicAgentRetrySto
   public async conversationReferencesAttachment(
     conversationId: string,
     contentHash: string,
-    options: ConversationReadCallOptions = {},
+    options: ConversationReadCallOptions & { messageId?: string } = {},
   ): Promise<boolean> {
     return this.attachmentReader.conversationReferencesAttachment(conversationId, contentHash, options);
   }
