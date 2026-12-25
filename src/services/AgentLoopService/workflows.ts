@@ -1,5 +1,4 @@
 import {
-  getBuiltinLoopProfiles,
   type LoopProfile,
   type LoopScriptCapabilities,
   resolveAgentLoopCapabilities,
@@ -10,7 +9,7 @@ import {
   type WorkflowSettings,
 } from 'memeloop/mobile';
 import type { MobileAgentStorage } from '../AgentStorageService';
-import { resolveMobilePersona } from './persona';
+import { builtinMobilePersonas, mobileProfile, resolveMobilePersona } from './persona';
 
 /** Script inspection is independent of credentials, provider setup and run recovery. */
 export function inspectMobileWorkflow(storage: MobileAgentStorage, profile: LoopProfile, conversationId?: string) {
@@ -27,10 +26,11 @@ export async function readMobileWorkflow(
 ) {
   const metadata = await storage.getConversationMeta(conversationId);
   if (!metadata) throw new Error('mobile_conversation_not_found');
-  const profile = getBuiltinLoopProfiles().find(candidate => candidate.id === metadata.definitionId) ?? await storage.getAgentDefinition(metadata.definitionId);
-  if (!profile) throw new Error('mobile_agent_definition_not_found');
+  const definition = await mobileProfile(storage, metadata.definitionId);
+  if (!definition) throw new Error('mobile_agent_definition_not_found');
+  const profile: LoopProfile = resolveMobilePersona(definition, metadata.instanceDelta);
   const capabilities = await inspectMobileWorkflow(storage, profile, conversationId);
-  const preferred = resolveWorkflowSettings(capabilities, preferences[workflowKey(profile)]).defaultSendMode;
+  const preferred = resolveWorkflowSettings(capabilities, preferences[workflowKey(profile)], (profile.contributions ?? profile.agentFrameworkConfig)?.settings).defaultSendMode;
   return {
     goal: capabilities.goal === true,
     sendModes: capabilities.sendModes,
@@ -53,9 +53,9 @@ export interface MobileWorkflowChoice {
 }
 
 /** Mobile has no selected wiki or source approval gate. Only offer admitted, global bundled scripts. */
-export async function mobileWorkflowChoices(storage: MobileAgentStorage, currentDefinitionId: string): Promise<MobileWorkflowChoice[]> {
+export async function mobilePersonaChoices(storage: MobileAgentStorage, currentDefinitionId: string): Promise<MobileWorkflowChoice[]> {
   // Match the runtime's builtin-first resolution, including when a stored prompt shares its script.
-  const profiles = new Map(getBuiltinLoopProfiles().map(profile => [profile.id, profile]));
+  const profiles = new Map(builtinMobilePersonas().map(profile => [profile.id, profile]));
   for (const profile of await storage.listAgentDefinitions()) {
     if (!profiles.has(profile.id)) profiles.set(profile.id, profile);
   }
@@ -65,8 +65,7 @@ export async function mobileWorkflowChoices(storage: MobileAgentStorage, current
     if (profile.metadata?.workspaceId != null || profile.metadata?.workspaceName != null) continue;
     const key = workflowKey(profile);
     if (profile.scriptReference?.kind !== 'builtin' && key !== sharedWorkflowId) continue;
-    if (choices.has(key) && profile.id !== currentDefinitionId) continue;
-    choices.set(key, { key, definitionId: profile.id, persona: profile.name });
+    choices.set(profile.id, { key, definitionId: profile.id, persona: profile.name });
   }
   if (choices.size < 2) return [];
   const admitted: MobileWorkflowChoice[] = [];
@@ -75,6 +74,14 @@ export async function mobileWorkflowChoices(storage: MobileAgentStorage, current
     if (await inspectMobileWorkflow(storage, profile).catch(() => undefined)) admitted.push(choice);
   }
   return admitted.length > 1 && admitted.some(choice => choice.definitionId === currentDefinitionId) ? admitted : [];
+}
+
+export function groupMobileWorkflows(choices: MobileWorkflowChoice[], currentDefinitionId: string) {
+  const groups = new Map<string, MobileWorkflowChoice>();
+  for (const choice of choices) {
+    if (!groups.has(choice.key) || choice.definitionId === currentDefinitionId) groups.set(choice.key, choice);
+  }
+  return [...groups.values()];
 }
 
 export function workflowFields(capabilities: LoopScriptCapabilities): Record<string, WorkflowSetting> {

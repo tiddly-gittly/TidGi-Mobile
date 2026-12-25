@@ -44,7 +44,16 @@ it('hides duplicate and out-of-scope workflows and switches by script on the exi
     return view;
   };
   const hidden = await render([shared, { ...review, metadata: { workspaceId: 'other' } }]);
-  expect(hidden.root.findAllByType('Select')).toHaveLength(0);
+  const selectors = hidden.root.findAllByType('Select');
+  expect(selectors).toHaveLength(1);
+  expect(selectors[0].props.label).toBe('Persona.Label');
+  expect(selectors[0].props.options).toContainEqual({ value: shared.id, label: shared.name });
+  expect(selectors[0].props.options.some(item => item.value === review.id)).toBe(false);
+  await act(() => {
+    selectors[0].props.onChange(shared.id);
+  });
+  expect(switchWorkflow).toHaveBeenCalledWith('existing', 'phone', 'memeloop:general-assistant', 'duplicate');
+  switchWorkflow.mockClear();
   await act(() => {
     hidden.unmount();
   });

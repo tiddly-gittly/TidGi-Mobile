@@ -1,5 +1,34 @@
-import { resolveWorkflowSettings } from 'memeloop/mobile';
-import { localizedMode, workflowFields, workflowKey } from '../workflows';
+import { getBuiltinPersonas, resolveWorkflowSettings, sharedWorkflowId } from 'memeloop/mobile';
+import type { MobileAgentStorage } from '../../AgentStorageService';
+import { resolveMobilePersona, storedMobilePersona } from '../persona';
+import { localizedMode, readMobileWorkflow, workflowFields, workflowKey } from '../workflows';
+
+it('resolves the Persona setting before the device default and keeps named trees separate from the main tree', async () => {
+  const builtin = getBuiltinPersonas()[0];
+  const profile = storedMobilePersona({
+    ...builtin,
+    id: 'mobile-review',
+    description: undefined,
+    contributions: {
+      ...builtin.contributions,
+      settings: { defaultSendMode: 'queue' },
+      promptTrees: { review: [{ id: 'root', text: 'review' }], notes: [{ id: 'root', text: 'notes' }] },
+    },
+  });
+  expect(profile).not.toHaveProperty('contributions');
+  expect(profile.description).toBe(profile.name);
+  expect(resolveMobilePersona({ ...profile, description: ' ' }).description).toBe(profile.name);
+  const delta = { agentFrameworkConfig: { promptTrees: { review: [{ id: 'root', text: 'edited' }] } } };
+  const storage = {
+    getConversationMeta: () => Promise.resolve({ definitionId: profile.id, instanceDelta: delta }),
+    getAgentDefinition: () => Promise.resolve(profile),
+  } as unknown as MobileAgentStorage;
+  expect(resolveMobilePersona(profile, delta).agentFrameworkConfig).toMatchObject({
+    prompts: builtin.contributions.prompts,
+    promptTrees: { review: [{ text: 'edited' }], notes: [{ text: 'notes' }] },
+  });
+  expect(await readMobileWorkflow(storage, 'local', { [sharedWorkflowId]: { defaultSendMode: 'interrupt' } })).toMatchObject({ defaultSendMode: 'queue' });
+});
 
 it('shares implicit and explicit built-in defaults across personas while isolating inline profiles', () => {
   const builtin = { id: 'one', scriptReference: { kind: 'builtin' as const, id: 'builtin:agent-tool-loop/default' } };

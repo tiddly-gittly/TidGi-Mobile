@@ -1,12 +1,12 @@
 import type { PromptExecutionInspectorProps } from '@memeloop/react-ui/native';
 import { randomUUID } from 'expo-crypto';
-import type { AgentDeviceRpcClient, PromptNode } from 'memeloop/mobile';
+import type { AgentDeviceRpcClient, PersonaContributions } from 'memeloop/mobile';
 import { PromptPreviewAuditSessionStore } from 'memeloop/mobile';
 import { getActiveMobileAgentLoopService, type MobileAgentLoopService } from '../../services/AgentLoopService';
 import { createSecureDurableId } from '../../services/SecureIdService';
 
 export interface ConversationPromptAudit extends Pick<PromptExecutionInspectorProps, 'audit' | 'controller'> {
-  template?: { definitionId: string; prompts: PromptNode[] };
+  template?: { definitionId: string } & Pick<PersonaContributions, 'prompts' | 'promptTrees'>;
   release(): void;
 }
 
@@ -79,8 +79,8 @@ export async function openConversationPromptAudit(
     const result = await service.preparePromptPreview(conversationId, draft, signal);
     signal.throwIfAborted();
     audit = store.createSession({ request: result.prepared.request, provenance: result.prepared.provenance });
-    const prompts = result.definition.agentFrameworkConfig?.prompts;
-    if (prompts?.length) template = { definitionId: result.definitionId, prompts };
+    const { prompts, promptTrees } = result.definition.agentFrameworkConfig ?? {};
+    template = { definitionId: result.definitionId, prompts, promptTrees };
   }
   return {
     audit,

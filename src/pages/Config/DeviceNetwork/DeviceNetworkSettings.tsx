@@ -6,6 +6,7 @@ import { useTranslation } from 'react-i18next';
 import { Alert, Linking, StyleSheet, View } from 'react-native';
 import { ActivityIndicator, Button, Divider, Switch, Text, TextInput, useTheme } from 'react-native-paper';
 import QRCode from 'react-native-qrcode-svg';
+import { AttachmentCacheSettings } from './AttachmentCacheSettings';
 import { ConversationDefaultSettings } from './ConversationDefaultSettings';
 import { DeviceSettingsTransfer } from './DeviceSettingsTransfer';
 
@@ -254,6 +255,8 @@ export function DeviceNetworkSettings() {
   return (
     <View testID='device-network-panel' style={styles.panel}>
       <ConversationDefaultSettings />
+      <Divider />
+      <AttachmentCacheSettings />
       <Divider />
       {network.initializing && !network.started && (
         <View style={styles.actions}>

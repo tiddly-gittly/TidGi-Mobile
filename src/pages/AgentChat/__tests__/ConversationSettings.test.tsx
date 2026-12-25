@@ -1,4 +1,4 @@
-import type { AgentDeviceRpcClient } from 'memeloop/mobile';
+import type { AgentDeviceRpcClient, PromptNode } from 'memeloop/mobile';
 import { AGENT_DEVICE_RPC_METHODS, createAgentDeviceRpcClient, PromptPreviewAuditSessionStore } from 'memeloop/mobile';
 import React from 'react';
 import { getActiveMobileAgentLoopService, type MobileAgentLoopService } from '../../../services/AgentLoopService';
@@ -17,7 +17,7 @@ jest.mock('react-native-paper', () => ({
   TextInput: 'TextInput',
   useTheme: () => ({ colors: {} }),
 }));
-jest.mock('@memeloop/react-ui/native', () => ({ NativePromptExecutionInspector: 'Inspector' }));
+jest.mock('@memeloop/react-ui/native', () => ({ NativePromptExecutionInspector: 'Inspector', NativePromptTreeEditor: 'PromptEditor' }));
 jest.mock('../../../services/AgentLoopService', () => ({ getActiveMobileAgentLoopService: jest.fn() }));
 jest.mock('../../../services/AgentLoopService/modelRoutes', () => ({}));
 jest.mock('../../../services/AgentStorageService', () => ({ mobileAgentStorage: { getAgentDefinition: jest.fn(), getConversationMeta: jest.fn(), appendLocalEvent: jest.fn() } }));
@@ -27,6 +27,10 @@ interface Node {
     onPress(): void;
     onFieldSelect?: (path: string[]) => void;
     onChangeText(text: string): void;
+    onChange(prompts: PromptNode[]): void;
+    prompts: PromptNode[];
+    formFieldsToScrollTo?: string[];
+    slot?: string;
     value?: string;
     label?: string;
     status?: string;
@@ -236,20 +240,25 @@ it('keeps the empty-history notice when an older preview finishes late', async (
   expect(inspector()).toBeUndefined();
 });
 
-it('opens the nested source only in the local next preview and refreshes it after saving', async () => {
-  const savePromptSource = jest.fn().mockResolvedValue(undefined);
-  const preparePromptPreview = jest.fn().mockResolvedValue(next);
-  await open(() => Promise.resolve({ savePromptSource, preparePromptPreview } as unknown as MobileAgentLoopService));
-  const path = ['prompts', 'root', 'nested'];
+it.each([undefined, 'review'])('reveals the exact nested source in the local tree (%s) and refreshes it after saving', async slot => {
+  const savePromptTree = jest.fn().mockResolvedValue(undefined);
+  const review = [{ id: 'root', children: [{ id: 'nested', text: 'review only' }] }];
+  const preparePromptPreview = jest.fn().mockResolvedValue({ ...next, definition: { agentFrameworkConfig: { prompts, promptTrees: { review } } } });
+  await open(() => Promise.resolve({ savePromptTree, preparePromptPreview } as unknown as MobileAgentLoopService));
+  const path = [...(slot ? ['promptTrees', slot] : ['prompts']), 'root', 'nested'];
   await flush(() => {
     inspector().onFieldSelect!(path);
   });
-  expect(control('prompt-source-text').value).toBe('original');
+  const editor = view.root.findAllByType('PromptEditor')[0].props;
+  expect(editor.prompts).toEqual(slot ? review : prompts);
+  expect(editor.slot).toBe(slot);
+  expect(editor.formFieldsToScrollTo).toEqual(path);
+  const updated = [{ id: 'root', children: [{ id: 'nested', text: 'modified' }, { id: 'another', enabled: false }] }];
   await flush(() => {
-    control('prompt-source-text').onChangeText('modified');
+    editor.onChange(updated);
   });
   await press('prompt-source-save');
-  expect(savePromptSource).toHaveBeenCalledWith('conversation', 'definition', prompts, path, 'modified');
+  expect(savePromptTree).toHaveBeenCalledWith('conversation', 'definition', slot ? review : prompts, updated, slot);
   expect(preparePromptPreview).toHaveBeenCalledTimes(2);
   expect(inspector()).toBeDefined();
 });

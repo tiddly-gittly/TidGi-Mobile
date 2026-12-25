@@ -1,8 +1,9 @@
-import { getBuiltinLoopProfiles, resolveWorkflowSettings, type WorkflowSetting } from 'memeloop/mobile';
+import { resolveWorkflowSettings, type WorkflowSetting } from 'memeloop/mobile';
 import React, { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { View } from 'react-native';
 import { List, Switch, Text, TextInput } from 'react-native-paper';
+import { builtinMobilePersonas } from '../../../services/AgentLoopService/persona';
 import { inspectMobileWorkflow, workflowFields, workflowKey, workflowLabel } from '../../../services/AgentLoopService/workflows';
 import { mobileAgentStorage } from '../../../services/AgentStorageService';
 import { useConfigStore } from '../../../store/config';
@@ -21,7 +22,7 @@ interface WorkflowGroup {
 /** Inspect admitted scripts without creating a model client or starting a run. */
 async function listWorkflows() {
   const groups = new Map<string, WorkflowGroup>();
-  const profiles = new Map([...await mobileAgentStorage.listAgentDefinitions(), ...getBuiltinLoopProfiles()].map(profile => [profile.id, profile]));
+  const profiles = new Map([...await mobileAgentStorage.listAgentDefinitions(), ...builtinMobilePersonas()].map(profile => [profile.id, profile]));
   for (const profile of profiles.values()) {
     const key = workflowKey(profile);
     const existing = groups.get(key);

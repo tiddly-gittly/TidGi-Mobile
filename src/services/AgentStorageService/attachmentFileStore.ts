@@ -7,10 +7,13 @@ const FILE_IO_WINDOW_BYTES = 512 * 1024;
 
 export interface MobileAttachmentFileStore {
   clear(): Promise<void>;
+  clearExports?(): void;
   createTemporary(uploadId: string): Promise<string>;
   delete(uri: string): Promise<void>;
+  exists(uri: string): boolean;
   publish(temporaryUri: string, contentHash: string, expectedSize: number): Promise<string>;
   isPublishedObject(uri: string, contentHash: string): boolean;
+  isTemporary(uri: string, uploadId: string): boolean;
   read(uri: string, offset: number, maxBytes: number): Promise<Uint8Array>;
   size(uri: string): Promise<number>;
   write(uri: string, offset: number, bytes: Uint8Array): Promise<void>;
@@ -27,6 +30,11 @@ function requireOffset(value: number): void {
 
 /** App-private bounded file I/O. No method reads or writes a complete object. */
 export class ExpoMobileAttachmentFileStore implements MobileAttachmentFileStore {
+  public clearExports(): void {
+    const exports = new Directory(Paths.cache, 'memeloop-exports');
+    if (exports.exists) exports.delete();
+  }
+
   public clear(): Promise<void> {
     const root = this.rootDirectory();
     if (root.exists) root.delete();
@@ -45,6 +53,10 @@ export class ExpoMobileAttachmentFileStore implements MobileAttachmentFileStore 
     const file = new File(uri);
     if (file.exists) file.delete();
     return Promise.resolve();
+  }
+
+  public exists(uri: string): boolean {
+    return new File(uri).exists;
   }
 
   public async publish(temporaryUri: string, contentHash: string, expectedSize: number): Promise<string> {
@@ -76,6 +88,10 @@ export class ExpoMobileAttachmentFileStore implements MobileAttachmentFileStore 
     const digest = contentHash.startsWith('sha256:') ? contentHash.slice('sha256:'.length) : '';
     if (!INTERNAL_NAME.test(digest)) return false;
     return new File(this.objectsDirectory(), digest).uri === uri;
+  }
+
+  public isTemporary(uri: string, uploadId: string): boolean {
+    return new File(this.stagingDirectory(), `${requireInternalName(uploadId)}.part`).uri === uri;
   }
 
   public read(uri: string, offset: number, maxBytes: number): Promise<Uint8Array> {

@@ -2,6 +2,8 @@
 // optional AI SDK runtime remains outside this native persistence suite.
 jest.mock('ai', () => ({}), { virtual: true });
 jest.mock('expo-sqlite', () => ({ openDatabaseAsync: jest.fn() }));
+jest.mock('expo-file-system/legacy', () => ({ copyAsync: jest.fn() }));
+jest.mock('expo-sharing', () => ({ shareAsync: jest.fn() }));
 jest.mock('expo-file-system', () => ({
   Directory: jest.fn(),
   File: jest.fn(),
@@ -22,12 +24,14 @@ import {
   type ConversationEvent,
   type ConversationMessageCursor,
 } from 'memeloop';
-import { ChatSyncEngine, type ChatSyncPeer, mainConversationSyncStorage } from 'memeloop/device-network/portable';
+import { ARTIFACT_STREAM_PROTOCOL, ChatSyncEngine, type ChatSyncPeer, mainConversationSyncStorage } from 'memeloop/device-network/portable';
+import { AGENT_DEVICE_RPC_METHODS, assertAgentDeviceRpcRequest, createAgentDeviceRpcClient, type Device, readConversationAttachmentChunk } from 'memeloop/mobile';
 import { runStorageConformance } from 'memeloop/testing';
 import { createHash } from 'node:crypto';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { mobileAttachmentRecovery } from '../../../pages/AgentChat/attachmentAccess';
 import { MobileConversationDirectoryController } from '../../../pages/AgentChat/conversationDirectory';
 import { type AgentSqlDatabase, MOBILE_AGENT_DATABASE_NAME, MobileAgentStorage } from '..';
 import type { MobileAttachmentFileStore } from '../attachmentFileStore';
@@ -92,6 +96,10 @@ class InMemoryAttachmentFiles implements MobileAttachmentFileStore {
   public maximumWrite = 0;
   public writes = 0;
 
+  public exists(uri: string): boolean {
+    return this.files.has(uri);
+  }
+
   public clear(): Promise<void> {
     this.files.clear();
     return Promise.resolve();
@@ -120,6 +128,10 @@ class InMemoryAttachmentFiles implements MobileAttachmentFileStore {
 
   public isPublishedObject(uri: string, contentHash: string): boolean {
     return uri === `memory://objects/${contentHash.slice('sha256:'.length)}`;
+  }
+
+  public isTemporary(uri: string, uploadId: string): boolean {
+    return uri === `memory://staging/${uploadId}`;
   }
 
   public read(uri: string, offset: number, maxBytes: number): Promise<Uint8Array> {
@@ -199,12 +211,34 @@ describe('MobileAgentStorage', () => {
 
   let database: AgentSqlDatabase;
 
-  beforeEach(() => {
+  beforeEach(async () => {
+    // This SQLite adapter resolves synchronously. Give native callbacks (including WebCrypto)
+    // and timers an event-loop turn between tests, just as the Expo driver does on I/O.
+    await new Promise<void>(resolve => setImmediate(resolve));
     jest.clearAllMocks();
     database = createTestDatabase();
   });
 
   const storage = () => new MobileAgentStorage(() => Promise.resolve(database));
+
+  it('requires confirmation to replace edited Persona trees, without resetting the model or disabled tools', async () => {
+    const current = storage();
+    const previous = { modelConfig: { providerId: 'account', modelId: 'model' }, agentFrameworkConfig: { prompts: [{ id: 'custom' }], disabledTools: ['search'] } };
+    await current.appendLocalEvent({
+      conversationId: 'custom',
+      originNodeId: 'phone',
+      eventId: 'init',
+      timestamp: 1,
+      kind: 'metadataPatch',
+      patch: { definitionId: 'old', executionPeerId: 'phone', instanceDelta: previous },
+    });
+    await expect(current.switchConversationWorkflow('custom', 'phone', 'old', 'new')).rejects.toThrow('confirmation_required');
+    await expect(current.switchConversationWorkflow('custom', 'phone', 'old', 'new', {})).rejects.toThrow('prompt_source_changed');
+    const saved = await current.getConversationMeta('custom');
+    await current.switchConversationWorkflow('custom', 'phone', 'old', 'new', saved?.instanceDelta);
+    const next = await current.getConversationMeta('custom');
+    expect(next?.instanceDelta).toEqual({ modelConfig: previous.modelConfig, agentFrameworkConfig: { disabledTools: ['search'] } });
+  });
 
   it('switches workflow on an idle local conversation only, preserving history and rejecting stale bindings', async () => {
     const current = storage();
@@ -754,6 +788,291 @@ describe('MobileAgentStorage', () => {
     await current.deleteTurn('conversation-1', 'attachment-turn', 'phone');
     await expect(current.conversationReferencesAttachment('conversation-1', direct.contentHash)).resolves.toBe(false);
     await expect(current.conversationReferencesAttachment('conversation-1', structured.contentHash)).resolves.toBe(false);
+  });
+
+  it('relays text and attachment references only, then pulls an independent assistant artifact from its origin in bounded RPCs', async () => {
+    const remoteFiles = new InMemoryAttachmentFiles();
+    const localFiles = new InMemoryAttachmentFiles();
+    const source = new MobileAgentStorage(() => Promise.resolve(createTestDatabase()), undefined, remoteFiles);
+    const target = new MobileAgentStorage(() => Promise.resolve(database), undefined, localFiles);
+    const bytes = new Uint8Array(512 * 1024 + 23).fill(42);
+    const contentHash = `sha256:${createHash('sha256').update(bytes).digest('hex')}`;
+    const reference = { contentHash, filename: 'demo.mp4', mimeType: 'video/mp4', size: bytes.length };
+    const picture = { contentHash: `sha256:${'a'.repeat(64)}`, filename: 'input.png', mimeType: 'image/png', size: 5 };
+    const root = message('root', 1, 'make a video');
+    const artifact = { ...message('artifact', 2, ''), turnId: root.turnId };
+    await source.insertMessagesIfAbsent([
+      { ...root, attachments: [picture], parts: [...root.parts, { type: 'attachment', attachment: picture }] },
+      { ...artifact, attachments: [reference], parts: [{ type: 'attachment', attachment: reference }] },
+    ]);
+    await source.stageAttachmentChunk(reference, 0, bytes.subarray(0, 512 * 1024));
+    await source.stageAttachmentChunk(reference, 512 * 1024, bytes.subarray(512 * 1024));
+    await source.commitStagedAttachment(contentHash);
+    const sync = mainConversationSyncStorage(source);
+    expect(sync.attachmentSync).toBe('references-only');
+    const page = await sync.getConversationEventPage(root.conversationId, { direction: 'forward', limit: 50 });
+    await mainConversationSyncStorage(target).insertEventsIfAbsent(page.items);
+    expect(await readAllMessagesForTest(target)).toMatchObject([
+      { role: 'user', content: root.content, attachments: [picture] },
+      { role: 'assistant', messageId: 'artifact', content: '', attachments: [reference], parts: [{ type: 'attachment', attachment: reference }] },
+    ]);
+    expect(localFiles.files.size).toBe(0);
+    const offsets: number[] = [];
+    const online = { trusted: true, trustMode: 'local-pairing', reachability: { state: 'online' } };
+    const recover = mobileAttachmentRecovery(target, 'receiver', peerId =>
+      createAgentDeviceRpcClient({
+        peerId,
+        sendRpc: async (peer, method, parameters, options) => {
+          expect(peer).toBe(root.originNodeId);
+          expect(method).toBe(AGENT_DEVICE_RPC_METHODS.getAttachmentChunk);
+          assertAgentDeviceRpcRequest(AGENT_DEVICE_RPC_METHODS.getAttachmentChunk, parameters);
+          offsets.push(parameters.offset ?? 0);
+          return readConversationAttachmentChunk(source, parameters, options);
+        },
+      }), () => Promise.resolve([{ ...online, peerId: root.originNodeId } as Device]));
+    const request = { identity: artifact, signal: new AbortController().signal };
+    const unpaired = jest.fn();
+    await expect(
+      mobileAttachmentRecovery(target, 'receiver', unpaired, () => Promise.resolve([{ ...online, peerId: root.originNodeId, trustMode: 'cloud-account' } as Device]))(
+        request,
+        reference,
+      ),
+    ).rejects.toThrow('source_unavailable');
+    expect(unpaired).not.toHaveBeenCalled();
+    await recover(request, reference);
+    await recover(request, reference);
+    expect(offsets).toEqual([0, 512 * 1024]);
+    expect(remoteFiles.maximumRead).toBeLessThanOrEqual(512 * 1024);
+    expect(localFiles.maximumWrite).toBeLessThanOrEqual(512 * 1024);
+    const verified = await target.getVerifiedAttachmentFileUri(contentHash);
+    expect(verified).toMatchObject({ reference });
+    await localFiles.delete(verified!.uri);
+    expect(await target.getVerifiedAttachmentFileUri(contentHash)).toBeNull();
+    await target.appendLocalEvent({
+      kind: 'metadataPatch',
+      eventId: 'executor',
+      conversationId: root.conversationId,
+      originNodeId: 'receiver',
+      timestamp: 3,
+      patch: { executionPeerId: 'executor' },
+    });
+    const attempted: Array<[string, number]> = [];
+    const devices = [
+      ...['receiver', root.originNodeId, 'executor'].map(peerId => ({ ...online, peerId })),
+      { ...online, peerId: 'unknown', trusted: false },
+      { ...online, peerId: 'cloud', trustMode: 'cloud-account' },
+      { ...online, peerId: 'offline', reachability: { state: 'offline' } },
+      { ...online, peerId: 'relay' },
+    ] as Device[];
+    const fallback = mobileAttachmentRecovery(target, 'receiver', peer => ({
+      async getAttachmentChunk(range, options) {
+        attempted.push([peer, range.offset ?? 0]);
+        if (peer === root.originNodeId && range.offset) throw new Error('offline');
+        if (peer === 'executor') return { found: false };
+        return readConversationAttachmentChunk(source, range, options);
+      },
+    }), () => Promise.resolve(devices));
+    await fallback(request, reference);
+    expect(attempted).toEqual([[root.originNodeId, 0], [root.originNodeId, 524288], ['executor', 524288], ['relay', 524288]]);
+    expect(await target.getVerifiedAttachmentFileUri(contentHash)).toEqual(verified);
+    await target.attachmentCache.resize(0);
+    expect(await target.getAttachment(contentHash)).toBeNull();
+    expect(await target.conversationReferencesAttachment(root.conversationId, contentHash)).toBe(true);
+    const rpc = jest.fn();
+    const openStream = jest.fn().mockResolvedValue({
+      sink: async (input: AsyncIterable<Uint8Array>) => {
+        for await (const frame of input) expect(frame.length).toBeGreaterThan(0);
+      },
+      source: (async function*() {
+        await Promise.resolve();
+        yield Uint8Array.of(1);
+        yield bytes.subarray(0, 173);
+        yield bytes.subarray(173);
+      })(),
+      abort: jest.fn(),
+      close: jest.fn(),
+    });
+    openStream.mockRejectedValueOnce(new Error('no_available_device_route'));
+    await mobileAttachmentRecovery(target, 'receiver', () => ({ getAttachmentChunk: rpc }), () => Promise.resolve(devices), { openStream })(request, reference);
+    expect(openStream).toHaveBeenCalledWith(root.originNodeId, ARTIFACT_STREAM_PROTOCOL, expect.objectContaining({ signal: expect.any(AbortSignal) as AbortSignal }));
+    expect(openStream).toHaveBeenNthCalledWith(2, 'executor', ARTIFACT_STREAM_PROTOCOL, expect.objectContaining({ signal: expect.any(AbortSignal) as AbortSignal }));
+    expect(rpc).not.toHaveBeenCalled();
+    expect(await target.getVerifiedAttachmentFileUri(contentHash)).toEqual(verified);
+    await target.attachmentCache.resize(0);
+    openStream.mockRejectedValueOnce(Object.assign(new Error('old client'), { name: 'UnsupportedProtocolError' }));
+    const legacy = jest.fn(readConversationAttachmentChunk.bind(undefined, source));
+    await mobileAttachmentRecovery(target, 'receiver', () => ({ getAttachmentChunk: legacy }), () => Promise.resolve(devices), { openStream })(request, reference);
+    expect(legacy).toHaveBeenCalledTimes(2);
+    expect(await target.verifyAttachment(contentHash)).toBe(true);
+    await expect(readConversationAttachmentChunk(source, { conversationId: 'other', contentHash })).rejects.toThrow('rpc_resource_not_found');
+  });
+
+  it('enforces the download budget across restarts, evicts oldest first and preserves generated and promoted content', async () => {
+    const files = new InMemoryAttachmentFiles();
+    const open = () => new MobileAgentStorage(() => Promise.resolve(database), undefined, files);
+    const current = open();
+    const signal = new AbortController().signal;
+    const sample = (byte: number) => {
+      const data = Uint8Array.of(byte, byte);
+      const contentHash = `sha256:${createHash('sha256').update(data).digest('hex')}`;
+      const reference = { contentHash, filename: 'result.png', mimeType: 'image/png', size: data.length };
+      const download = (limit: number) =>
+        current.attachmentCache.download(reference, limit, signal, async transferSignal => {
+          await current.stageAttachmentChunk(reference, 0, data, { signal: transferSignal });
+          await current.commitStagedAttachment(contentHash, { signal: transferSignal });
+        });
+      return { ref: reference, data, download };
+    };
+    const [local, first, second, third] = [1, 2, 3, 4].map(sample);
+    await current.saveAttachment(local.ref, local.data);
+    expect(await current.getVerifiedAttachmentFileUri(local.ref.contentHash)).not.toBeNull();
+    await first.download(4);
+    await second.download(4);
+    await expect(third.download(1)).rejects.toThrow('cache_limit');
+    expect(await current.verifyAttachment(first.ref.contentHash)).toBe(true);
+    await third.download(4);
+    expect(await current.getAttachment(first.ref.contentHash)).toBeNull();
+    expect(await current.verifyAttachment(second.ref.contentHash)).toBe(true);
+    await current.saveAttachment(second.ref, second.data);
+    const reopened = open();
+    await reopened.attachmentCache.resize(0);
+    expect(await reopened.getAttachment(third.ref.contentHash)).toBeNull();
+    for (const item of [local, second]) expect(await reopened.verifyAttachment(item.ref.contentHash)).toBe(true);
+    expect(files.files.size).toBe(2);
+  });
+
+  it('reserves the full size of a partial download and protects it from simultaneous downloads', async () => {
+    const files = new InMemoryAttachmentFiles();
+    const current = new MobileAgentStorage(() => Promise.resolve(database), undefined, files);
+    const data = Uint8Array.of(3, 4);
+    const contentHash = `sha256:${createHash('sha256').update(data).digest('hex')}`;
+    const reference = { contentHash, filename: 'first.pdf', mimeType: 'application/pdf', size: data.length };
+    const other = { ...reference, contentHash: `sha256:${'a'.repeat(64)}` };
+    const signal = new AbortController().signal;
+    await current.attachmentCache.download(reference, 3, signal, async active => {
+      await current.stageAttachmentChunk(reference, 0, data.slice(0, 1), { signal: active });
+      await expect(current.attachmentCache.download(reference, 3, signal, jest.fn())).rejects.toThrow('download_in_progress');
+      await expect(current.attachmentCache.download(other, 3, signal, async concurrent => {
+        await current.stageAttachmentChunk(other, 0, data, { signal: concurrent });
+      })).rejects.toThrow('cache_limit');
+      expect(files.files.size).toBe(1);
+      await current.stageAttachmentChunk(reference, 1, data.slice(1), { signal: active });
+      await current.commitStagedAttachment(contentHash, { signal: active });
+    });
+    expect(await current.verifyAttachment(contentHash)).toBe(true);
+  });
+
+  it('keeps a locally uploaded file even when its bytes were already in the download cache', async () => {
+    const files = new InMemoryAttachmentFiles();
+    const current = new MobileAgentStorage(() => Promise.resolve(database), undefined, files);
+    const data = Uint8Array.of(5, 6);
+    const contentHash = `sha256:${createHash('sha256').update(data).digest('hex')}`;
+    const reference = { contentHash, filename: 'remote.png', mimeType: 'image/png', size: data.length };
+    await current.attachmentCache.download(reference, data.length, new AbortController().signal, async signal => {
+      await current.stageAttachmentChunk(reference, 0, data, { signal });
+      await current.commitStagedAttachment(contentHash, { signal });
+    });
+    const context = { ownerPeerId: 'phone' };
+    const { uploadId, conversationId } = await current.beginAttachmentUpload({
+      conversationId: 'conversation-upload',
+      filename: 'local.png',
+      mimeType: reference.mimeType,
+      totalBytes: data.length,
+      requestId: 'begin',
+    }, context);
+    await current.writeAttachmentUploadChunk({
+      uploadId,
+      conversationId,
+      data,
+      offset: 0,
+      byteLength: data.length,
+      requestId: 'write',
+    }, context);
+    await current.commitAttachmentUpload({
+      uploadId,
+      conversationId,
+      sha256: contentHash,
+      size: data.length,
+      requestId: 'commit',
+    }, context);
+    await current.attachmentCache.resize(0);
+    expect(await current.getAttachment(contentHash)).toEqual({ ...reference, filename: 'local.png' });
+    expect(await current.verifyAttachment(contentHash)).toBe(true);
+  });
+
+  it('clears partially downloaded files and aborts active writes without clearing unrelated files', async () => {
+    const files = new InMemoryAttachmentFiles();
+    const current = new MobileAgentStorage(() => Promise.resolve(database), undefined, files);
+    const reference = { contentHash: `sha256:${'b'.repeat(64)}`, filename: 'report.pdf', mimeType: 'application/pdf', size: 4 };
+    const unrelated = await files.createTemporary('unrelated');
+    const transfer = current.attachmentCache.download(reference, 4, new AbortController().signal, async signal => {
+      await current.stageAttachmentChunk(reference, 0, Uint8Array.of(1), { signal });
+      expect(files.files.size).toBe(2);
+      await current.attachmentCache.resize(0);
+      expect(signal.aborted).toBe(true);
+      await current.stageAttachmentChunk(reference, 1, Uint8Array.of(2), { signal });
+    });
+    await expect(transfer).rejects.toThrow();
+    expect([...files.files.keys()]).toEqual([unrelated]);
+  });
+
+  it.each(['blob', 'base64'])('promotes a legacy SQLite %s on demand using bounded reads, including unaligned ranges', async encoding => {
+    const files = new InMemoryAttachmentFiles();
+    const current = new MobileAgentStorage(() => Promise.resolve(database), undefined, files);
+    const bytes = Uint8Array.from({ length: 512 * 1024 + 5 }, (_, index) => index % 253);
+    const contentHash = `sha256:${createHash('sha256').update(bytes).digest('hex')}`;
+    const reference = { contentHash, filename: 'demo.mp4', mimeType: 'video/mp4', size: bytes.length };
+    await current.saveAttachment(reference, bytes);
+    if (encoding === 'base64') {
+      await database.runAsync('UPDATE attachments SET data = ? WHERE contentHash = ?', [Buffer.from(bytes).toString('base64'), contentHash]);
+    }
+    expect(await current.readAttachmentRange(contentHash, 5, 10)).toEqual(bytes.slice(5, 15));
+    expect(await current.verifyAttachment(contentHash)).toBe(true);
+    expect(files.writes).toBe(0);
+    expect(await current.getVerifiedAttachmentFileUri(contentHash)).toMatchObject({ reference });
+    expect(files.writes).toBe(2);
+    expect(files.maximumWrite).toBe(512 * 1024);
+  });
+
+  it('replays an interrupted multi-chunk download from zero, rejects conflicting bytes and drops failed verification', async () => {
+    const files = new InMemoryAttachmentFiles();
+    const current = new MobileAgentStorage(() => Promise.resolve(database), undefined, files);
+    const chunk = new Uint8Array(512 * 1024).fill(42);
+    const reference = { contentHash: `sha256:${'a'.repeat(64)}`, filename: 'demo.mp4', mimeType: 'video/mp4', size: 2 * chunk.length + 1 };
+    await current.stageAttachmentChunk(reference, 0, chunk);
+    await current.stageAttachmentChunk(reference, chunk.length, chunk);
+    const cancelled = new AbortController();
+    cancelled.abort(new Error('cancelled'));
+    await expect(current.stageAttachmentChunk(reference, 2 * chunk.length, Uint8Array.of(1), { signal: cancelled.signal })).rejects.toThrow('cancelled');
+    await expect(current.stageAttachmentChunk(reference, 0, chunk)).resolves.toBe(2 * chunk.length);
+    await expect(current.stageAttachmentChunk(reference, 0, Uint8Array.of(1))).rejects.toThrow('conflict');
+    expect(files.writes).toBe(2);
+    await current.stageAttachmentChunk(reference, 2 * chunk.length, Uint8Array.of(1));
+    await expect(current.commitStagedAttachment(reference.contentHash)).rejects.toThrow('hash_mismatch');
+    expect(files.files.size).toBe(0);
+    expect(await current.getAttachment(reference.contentHash)).toBeNull();
+  });
+
+  it('allows large file-backed references without raising the transfer window or allocating the declared file', async () => {
+    const files = new InMemoryAttachmentFiles();
+    const current = new MobileAgentStorage(() => Promise.resolve(database), undefined, files);
+    const reference = { contentHash: `sha256:${'a'.repeat(64)}`, filename: 'demo.mp4', mimeType: 'video/mp4', size: 2 ** 31 - 1 };
+    await expect(current.stageAttachmentChunk({ ...reference, size: 2 ** 31 }, 0, Uint8Array.of(1))).rejects.toThrow('invalid_reference');
+    await expect(current.stageAttachmentChunk(reference, 0, new Uint8Array(512 * 1024 + 1))).rejects.toThrow('invalid_staged_chunk');
+    await expect(current.stageAttachmentChunk(reference, 0, Uint8Array.of(1))).resolves.toBe(1);
+    expect(files.maximumWrite).toBe(1);
+  });
+
+  it('revokes a deleted message even while another turn references the same file', async () => {
+    const current = storage();
+    const attachment = { contentHash: `sha256:${'a'.repeat(64)}`, filename: 'demo.html', mimeType: 'text/html', size: 2 };
+    await current.insertMessagesIfAbsent([
+      { ...message('user', 1), attachments: [attachment] },
+      { ...message('artifact', 2), parts: [{ type: 'attachment', attachment }] },
+    ]);
+    await current.deleteTurn('conversation-1', 'user', 'phone');
+    await expect(current.conversationReferencesAttachment('conversation-1', attachment.contentHash, { messageId: 'user' })).resolves.toBe(false);
+    await expect(current.conversationReferencesAttachment('conversation-1', attachment.contentHash, { messageId: 'artifact' })).resolves.toBe(true);
   });
 
   it('merges UI snapshots without deleting messages received from sync', async () => {

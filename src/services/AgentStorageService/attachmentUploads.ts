@@ -240,6 +240,7 @@ export class MobileAttachmentUploads {
           uploadId: request.uploadId,
         };
         await database.withTransactionAsync(async () => {
+          await database.runAsync('DELETE FROM attachment_download_cache WHERE contentHash = ?', [actualHash]);
           await database.runAsync(
             `INSERT INTO attachment_file_objects (contentHash, referenceJson, fileUri) VALUES (?, ?, ?)
              ON CONFLICT(contentHash) DO UPDATE SET referenceJson = excluded.referenceJson, fileUri = excluded.fileUri`,

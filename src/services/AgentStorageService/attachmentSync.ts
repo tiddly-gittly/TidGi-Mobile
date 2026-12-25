@@ -1,6 +1,5 @@
-import { sha256 } from '@noble/hashes/sha2';
-import { bytesToHex } from '@noble/hashes/utils';
 import { type AttachmentReference } from 'memeloop';
+import { syncStageKey } from './attachmentCache';
 import { type MobileAttachmentFileStore } from './attachmentFileStore';
 import { type AgentSqlDatabase } from './storagePort';
 import type { AttachmentFileObjectRow, AttachmentSyncStageRow } from './storageShared';
@@ -10,6 +9,7 @@ interface MobileAttachmentSyncContext {
   enqueueMutation<Result>(operation: () => Promise<Result>): Promise<Result>;
   assertMobileAttachmentReference(reference: AttachmentReference): void;
   database(): Promise<AgentSqlDatabase>;
+  reserveDownload(database: AgentSqlDatabase, reference: AttachmentReference, signal?: AbortSignal): Promise<void>;
   sameAttachmentReference(left: AttachmentReference, right: AttachmentReference): boolean;
   attachmentFiles(): MobileAttachmentFileStore;
   sameBytes(left: Uint8Array, right: Uint8Array): boolean;
@@ -38,7 +38,7 @@ export class MobileAttachmentSync {
         'SELECT referenceJson, fileUri FROM attachment_file_objects WHERE contentHash = ?',
         [reference.contentHash],
       );
-      if (persisted) {
+      if (persisted && this.context.attachmentFiles().exists(persisted.fileUri)) {
         const existingReference = parseJson(persisted.referenceJson) as AttachmentReference;
         if (!this.context.sameAttachmentReference(existingReference, reference)) throw new Error('mobile_attachment_reference_conflict');
         const existing = data.byteLength === 0
@@ -47,6 +47,7 @@ export class MobileAttachmentSync {
         if (!this.context.sameBytes(existing, data)) throw new Error('mobile_attachment_staged_chunk_conflict');
         return offset + data.byteLength;
       }
+      if (offset === 0) await this.context.reserveDownload(database, reference, options.signal);
       let stage = await database.getFirstAsync<AttachmentSyncStageRow>(
         `SELECT contentHash, referenceJson, temporaryUri, nextOffset FROM attachment_sync_stages
          WHERE contentHash = ?`,
@@ -54,7 +55,7 @@ export class MobileAttachmentSync {
       );
       if (!stage) {
         if (offset !== 0) throw new Error('mobile_attachment_staged_chunk_gap');
-        const temporaryKey = bytesToHex(sha256(new TextEncoder().encode(`sync:${reference.contentHash}`)));
+        const temporaryKey = syncStageKey(reference.contentHash);
         const temporaryUri = await this.context.attachmentFiles().createTemporary(temporaryKey);
         try {
           await database.withTransactionAsync(async () => {
@@ -72,7 +73,8 @@ export class MobileAttachmentSync {
       }
       const stagedReference = parseJson(stage.referenceJson) as AttachmentReference;
       if (!this.context.sameAttachmentReference(stagedReference, reference)) throw new Error('mobile_attachment_reference_conflict');
-      if (stage.nextOffset === offset + data.byteLength && data.byteLength > 0) {
+      // A new on-demand request starts at zero even if several chunks survived cancellation.
+      if (offset + data.byteLength <= stage.nextOffset && data.byteLength > 0) {
         const existing = await this.context.attachmentFiles().read(stage.temporaryUri, offset, data.byteLength);
         if (!this.context.sameBytes(existing, data)) throw new Error('mobile_attachment_staged_chunk_conflict');
         return stage.nextOffset;
@@ -108,7 +110,7 @@ export class MobileAttachmentSync {
         'SELECT referenceJson, fileUri FROM attachment_file_objects WHERE contentHash = ?',
         [contentHash],
       );
-      if (persisted) {
+      if (persisted && this.context.attachmentFiles().exists(persisted.fileUri)) {
         if (!await this.context.verifyAttachmentFile(persisted, contentHash, options.signal)) {
           throw new Error('mobile_attachment_hash_mismatch');
         }

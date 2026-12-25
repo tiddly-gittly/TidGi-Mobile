@@ -19,8 +19,7 @@ import type {
   ChatMessage,
   WikiTiddlerAttachment,
 } from 'memeloop/mobile';
-import { getBuiltinLoopProfiles } from 'memeloop/mobile';
-
+import { mobileProfile } from '../../services/AgentLoopService/persona';
 import type { MobileAgentStorage } from '../../services/AgentStorageService';
 
 const MOBILE_RESIDENT_MESSAGE_LIMIT = 50;
@@ -45,7 +44,7 @@ export interface MobileAgentSessionExecutor {
 }
 
 export interface MobileAgentSessionClients {
-  switchWorkflow: (conversationId: string, localPeerId: string, expectedDefinitionId: string, definitionId: string) => Promise<void>;
+  switchWorkflow: MobileAgentStorage['switchConversationWorkflow'];
   conversationClient: AgentConversationClient;
   instanceClient: AgentInstanceClient;
   timelineClient: ConversationTimelinePageClient;
@@ -100,7 +99,7 @@ export function createMobileAgentSessionClients(
     // name must not block the controller's initial local message page.
     const profile = executor.isRemote?.(agentId)
       ? { id: metadata.definitionId, name: metadata.title || metadata.definitionId }
-      : getBuiltinLoopProfiles().find(candidate => candidate.id === metadata.definitionId) ?? await storage.getAgentDefinition(metadata.definitionId);
+      : await mobileProfile(storage, metadata.definitionId);
     if (!profile) throw new Error(`mobile_agent_definition_not_found:${metadata.definitionId}`);
     return {
       id: agentId,
@@ -287,9 +286,9 @@ export function createMobileAgentSessionClients(
     conversationClient,
     instanceClient,
     timelineClient,
-    async switchWorkflow(conversationId, localPeerId, expectedDefinitionId, definitionId) {
+    async switchWorkflow(conversationId, localPeerId, expectedDefinitionId, definitionId, ...confirmation) {
       if (executor.isRemote?.(conversationId)) throw new Error('mobile_remote_workflow_switch_unavailable');
-      await storage.switchConversationWorkflow(conversationId, localPeerId, expectedDefinitionId, definitionId);
+      await storage.switchConversationWorkflow(conversationId, localPeerId, expectedDefinitionId, definitionId, ...confirmation);
       // Metadata-only changes need not advance the timeline revision. Keep the resident session intact.
       const { agentDefId, name } = await runtimeView(conversationId);
       for (const listener of statusListeners.get(conversationId) ?? []) listener({ agentDefId, name });

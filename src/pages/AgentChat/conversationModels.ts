@@ -1,5 +1,5 @@
-import { type AgentDeviceRpcClient, type AgentModelConfig, assertAgentModelConfig, getBuiltinLoopProfiles, sameModelSelection, type SharedModelAccount } from 'memeloop/mobile';
-import { mobileInstanceDelta } from '../../services/AgentLoopService/persona';
+import { type AgentDeviceRpcClient, type AgentModelConfig, assertAgentModelConfig, sameModelSelection, type SharedModelAccount } from 'memeloop/mobile';
+import { mobileInstanceDelta, mobileProfile } from '../../services/AgentLoopService/persona';
 import type { MobileAgentStorage } from '../../services/AgentStorageService';
 import type { AISettings } from '../../services/ExternalAPIService/config';
 
@@ -61,7 +61,7 @@ export async function defaultConversationModel(
   localPeerId: string,
   loadSettings: () => Promise<AISettings>,
 ): Promise<AgentModelConfig | undefined> {
-  const definition = getBuiltinLoopProfiles().find(item => item.id === definitionId) ?? await storage.getAgentDefinition(definitionId);
+  const definition = await mobileProfile(storage, definitionId);
   if (definition?.modelConfig) return definition.modelConfig;
   const selection = (await loadSettings()).defaultModel;
   return selection && { ...selection, ownerPeerId: selection.ownerPeerId ?? localPeerId };

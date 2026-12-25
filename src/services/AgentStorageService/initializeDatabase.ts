@@ -145,6 +145,10 @@ export async function initializeAgentDatabase(database: AgentSqlDatabase): Promi
       referenceJson TEXT NOT NULL,
       fileUri TEXT NOT NULL
     );
+    CREATE TABLE IF NOT EXISTS attachment_download_cache (
+      contentHash TEXT PRIMARY KEY,
+      size INTEGER NOT NULL
+    );
     CREATE TABLE IF NOT EXISTS attachment_uploads (
       uploadId TEXT PRIMARY KEY,
       ownerPeerId TEXT NOT NULL,

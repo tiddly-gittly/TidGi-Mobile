@@ -1,6 +1,8 @@
 import {
   isSafeRasterImageMimeType,
+  type MemeLoopAttachmentOpener,
   type MemeLoopAttachmentSelectionContext,
+  type MemeLoopMessageHydrationIdentity,
   type MemeLoopVisibleAttachmentLoader,
   type NativeMemeLoopFileAttachment,
   type NativeMemeLoopSendMessageInput,
@@ -17,7 +19,7 @@ interface MobileAttachmentReadStore {
   conversationReferencesAttachment(
     conversationId: string,
     contentHash: string,
-    options?: { signal?: AbortSignal },
+    options?: { messageId?: string; signal?: AbortSignal },
   ): Promise<boolean>;
   getConversationEventById(
     conversationId: string,
@@ -184,64 +186,127 @@ function sameReference(left: AttachmentReference, right: AttachmentReference): b
     left.mimeType === right.mimeType && left.size === right.size;
 }
 
-function assertDurableMessageIdentity(
-  event: ConversationEvent | undefined,
-  request: Parameters<MemeLoopVisibleAttachmentLoader>[0],
-): asserts event is Extract<ConversationEvent, { kind: 'message' }> {
+type AttachmentRequest = { identity: MemeLoopMessageHydrationIdentity; signal: AbortSignal };
+export type RecoverAttachment = (request: AttachmentRequest, reference: AttachmentReference) => Promise<void>;
+
+async function durableReferences(storage: MobileAttachmentReadStore, { identity, signal }: AttachmentRequest) {
+  signal.throwIfAborted();
+  const event = await storage.getConversationEventById(identity.conversationId, identity.messageId, { signal });
+  signal.throwIfAborted();
   if (
-    request.message.conversationId !== request.identity.conversationId ||
-    request.message.messageId !== request.identity.messageId || request.message.turnId !== request.identity.turnId ||
-    request.message.originNodeId !== request.identity.originNodeId ||
-    request.message.originSequence !== request.identity.originSequence || request.message.timestamp !== request.identity.timestamp ||
-    request.message.lamportClock !== request.identity.lamportClock ||
-    event?.kind !== 'message' || event.eventId !== request.identity.messageId ||
-    event.conversationId !== request.identity.conversationId || event.message.messageId !== request.identity.messageId ||
-    event.message.turnId !== request.identity.turnId || event.originNodeId !== request.identity.originNodeId ||
-    event.originSequence !== request.identity.originSequence || event.timestamp !== request.identity.timestamp ||
-    event.lamportClock !== request.identity.lamportClock
+    event?.kind !== 'message' || event.eventId !== identity.messageId ||
+    event.conversationId !== identity.conversationId || event.message.messageId !== identity.messageId ||
+    event.message.turnId !== identity.turnId || event.originNodeId !== identity.originNodeId ||
+    event.originSequence !== identity.originSequence || event.timestamp !== identity.timestamp ||
+    event.lamportClock !== identity.lamportClock
   ) throw new Error('mobile_attachment_hydration_message_identity_mismatch');
+  const references = new Map<string, AttachmentReference>();
+  for (const reference of event.message.attachments ?? []) references.set(reference.contentHash, reference);
+  for (const part of event.message.parts) {
+    if (part.type === 'attachment') references.set(part.attachment.contentHash, part.attachment);
+  }
+  return references;
+}
+
+async function assertOwned(storage: MobileAttachmentReadStore, { identity, signal }: AttachmentRequest, reference: AttachmentReference) {
+  signal.throwIfAborted();
+  if (!await storage.conversationReferencesAttachment(identity.conversationId, reference.contentHash, { messageId: identity.messageId, signal })) {
+    throw new Error('mobile_attachment_hydration_not_owned');
+  }
+  signal.throwIfAborted();
+}
+
+async function verifiedUri(storage: MobileAttachmentReadStore, request: AttachmentRequest, reference: AttachmentReference, recover?: RecoverAttachment) {
+  const { signal } = request;
+  let local = await storage.getVerifiedAttachmentFileUri(reference.contentHash, { signal });
+  signal.throwIfAborted();
+  if (!local && recover) {
+    await recover(request, reference);
+    signal.throwIfAborted();
+    local = await storage.getVerifiedAttachmentFileUri(reference.contentHash, { signal });
+  }
+  if (!local) return;
+  if (!sameReference(local.reference, reference)) throw new Error('mobile_attachment_hydration_reference_mismatch');
+  // A tombstone can arrive during a download or a long local hash verification.
+  await assertOwned(storage, request, reference);
+  return local.uri;
+}
+
+export function createMobileAttachmentOpener(
+  storage: MobileAttachmentReadStore,
+  recover: RecoverAttachment,
+  present: (uri: string, reference: AttachmentReference, signal: AbortSignal) => Promise<void>,
+): MemeLoopAttachmentOpener {
+  return async request => {
+    const references = await durableReferences(storage, request);
+    const reference = references.get(request.reference.contentHash);
+    if (!reference || !sameReference(reference, request.reference)) throw new Error('mobile_attachment_hydration_reference_mismatch');
+    await assertOwned(storage, request, reference);
+    const uri = await verifiedUri(storage, request, reference, recover);
+    if (!uri) throw new Error('mobile_attachment_file_missing');
+    request.signal.throwIfAborted();
+    await present(uri, reference, request.signal);
+  };
 }
 
 /** Visible-only Native hydration; no full DB snapshot or byte/base64 URI enters React state. */
 export function createMobileVisibleAttachmentLoader(
   storage: MobileAttachmentReadStore,
+  recover?: RecoverAttachment,
 ): MemeLoopVisibleAttachmentLoader {
+  // Offline previews remain retryable via the explicit open action. Never suppress cancellation.
+  const recoverPreview: RecoverAttachment | undefined = recover && (async (request, reference) => {
+    try {
+      await recover(request, reference);
+    } catch {
+      request.signal.throwIfAborted();
+    }
+  });
   return async request => {
     request.signal.throwIfAborted();
-    const event = await storage.getConversationEventById(request.identity.conversationId, request.identity.messageId, {
-      signal: request.signal,
-    });
-    assertDurableMessageIdentity(event, request);
-    const durableReferences = event.message.attachments ?? [];
-    const selectedReferences = request.referencesOmitted
-      ? durableReferences.filter(reference => isSafeRasterImageMimeType(reference.mimeType))
-      : request.references;
+    const { identity, message } = request;
+    if (
+      message.conversationId !== identity.conversationId || message.messageId !== identity.messageId || message.turnId !== identity.turnId ||
+      message.originNodeId !== identity.originNodeId || message.originSequence !== identity.originSequence ||
+      message.timestamp !== identity.timestamp || message.lamportClock !== identity.lamportClock
+    ) throw new Error('mobile_attachment_hydration_message_identity_mismatch');
+    const references = await durableReferences(storage, request);
+    const selectedReferences = request.referencesOmitted ? references.values() : request.references;
+    const files: AttachmentReference[] = [];
     const attachments: Array<{
       reference: AttachmentReference;
       source: { kind: 'uri'; uri: string };
     }> = [];
     let totalBytes = 0;
-    for (const reference of selectedReferences) {
+    const seen = new Set<string>();
+    for (const selected of selectedReferences) {
       request.signal.throwIfAborted();
-      if (!isSafeRasterImageMimeType(reference.mimeType)) continue;
-      const durable = durableReferences.find(candidate => candidate.contentHash === reference.contentHash);
-      if (!durable || !sameReference(durable, reference)) throw new Error('mobile_attachment_hydration_reference_mismatch');
-      if (attachments.length >= request.maxCount || totalBytes + reference.size > request.maxBytes) break;
-      if (!await storage.conversationReferencesAttachment(request.identity.conversationId, reference.contentHash, { signal: request.signal })) {
-        throw new Error('mobile_attachment_hydration_not_owned');
+      if (seen.size >= request.maxCount) break;
+      const reference = references.get(selected.contentHash);
+      if (!reference || !sameReference(reference, selected)) throw new Error('mobile_attachment_hydration_reference_mismatch');
+      if (seen.has(reference.contentHash)) continue;
+      seen.add(reference.contentHash);
+      await assertOwned(storage, request, reference);
+      if (reference.size > 0 && isSafeRasterImageMimeType(reference.mimeType) && totalBytes + reference.size <= request.maxBytes) {
+        totalBytes += reference.size;
+        const uri = await verifiedUri(storage, request, reference, recoverPreview);
+        if (uri) {
+          attachments.push({ reference: Object.freeze({ ...reference }), source: { kind: 'uri', uri } });
+          continue;
+        }
+      } else if (recoverPreview) {
+        // File downloads use the disk quota, not the inline image rendering budget.
+        await recoverPreview(request, reference);
+        await assertOwned(storage, request, reference);
       }
-      const verified = await storage.getVerifiedAttachmentFileUri(reference.contentHash, { signal: request.signal });
-      if (!verified || !sameReference(verified.reference, reference)) {
-        throw new Error('mobile_attachment_hydration_reference_mismatch');
-      }
-      request.signal.throwIfAborted();
-      attachments.push({ reference: Object.freeze({ ...reference }), source: { kind: 'uri', uri: verified.uri } });
-      totalBytes += reference.size;
+      files.push(Object.freeze({ ...reference }));
     }
-    return attachments.length === 0
+    request.signal.throwIfAborted();
+    return seen.size === 0
       ? null
       : {
         attachments: Object.freeze(attachments),
+        ...(files.length && { files: Object.freeze(files) }),
         identity: request.identity,
         revision: request.revision,
       };
