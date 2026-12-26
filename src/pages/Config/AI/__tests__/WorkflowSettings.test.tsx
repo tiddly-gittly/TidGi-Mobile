@@ -21,11 +21,11 @@ jest.mock('../../../../services/AgentStorageService', () => ({
     listAgentDefinitions: () =>
       Promise.resolve([
         { id: 'legacy', name: 'Legacy', description: 'legacy' },
-        { id: 'first', name: 'First', description: 'one', scriptReference: { kind: 'builtin', id: 'builtin:agent-tool-loop/default' } },
-        { id: 'second', name: 'Second', description: 'two', scriptReference: { kind: 'builtin', id: 'builtin:agent-tool-loop/default' } },
-        { id: 'named', name: 'Writer', description: 'inline', scriptReference: { kind: 'source', source: 'test', name: 'Editing workflow' } },
-        { id: 'unnamed', name: 'Reviewer', description: 'other', scriptReference: { kind: 'specifier', specifier: 'internal:review' } },
-        { id: 'hidden', name: 'Unavailable', description: 'hidden', scriptReference: { kind: 'source', source: 'test' } },
+        { id: 'first', name: 'First', description: 'one', workflow: { kind: 'builtin', id: 'builtin:agent-tool-loop/default' } },
+        { id: 'second', name: 'Second', description: 'two', workflow: { kind: 'builtin', id: 'builtin:agent-tool-loop/default' } },
+        { id: 'named', name: 'Writer', description: 'inline', workflow: { kind: 'source', source: 'test', name: 'Editing workflow' } },
+        { id: 'unnamed', name: 'Reviewer', description: 'other', workflow: { kind: 'specifier', specifier: 'internal:review' } },
+        { id: 'hidden', name: 'Unavailable', description: 'hidden', workflow: { kind: 'source', source: 'test' } },
       ]),
   },
 }));

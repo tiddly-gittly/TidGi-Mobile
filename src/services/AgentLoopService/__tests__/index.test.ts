@@ -101,15 +101,17 @@ jest.mock('memeloop/mobile', () => ({
       subscribeToUpdates: () => () => undefined,
     };
   },
-  toStoredPersona: jest.requireActual<typeof import('memeloop/mobile')>('memeloop/mobile').toStoredPersona,
-  getBuiltinPersonas: () => [{
-    id: 'memeloop:general-assistant',
-    name: 'General Assistant',
-    description: '',
-    scriptReference: { kind: 'builtin', id: 'builtin:agent-tool-loop/default' },
-    contributions: { prompts: [] },
-    version: '1',
-  }],
+  getBuiltinPersona: (id: string) =>
+    id === 'memeloop:general-assistant'
+      ? {
+        id: 'memeloop:general-assistant',
+        name: 'General Assistant',
+        description: 'General assistance',
+        workflow: { kind: 'builtin', id: 'builtin:agent-tool-loop/default' },
+        contributions: { prompts: [] },
+        version: '1',
+      }
+      : undefined,
 }));
 
 import type { ChatMessage, ILLMProvider } from 'memeloop';

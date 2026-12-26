@@ -137,10 +137,10 @@ describe('configured mobile goal startup', () => {
     mockActiveRuns.mockResolvedValue([{ runId: 'queued' }]);
     await restoreConfiguredMobileGoals();
     const workflow = mockRuntimeConstructor.mock.calls[0][6] as {
-      getWorkflowSettings(profile: { id: string; scriptReference: { kind: 'builtin'; id: string } }): unknown;
+      getWorkflowSettings(profile: { id: string; workflow: { kind: 'builtin'; id: string } }): unknown;
       getSmallModel(): unknown;
     };
-    expect(workflow.getWorkflowSettings({ id: 'agent', scriptReference: { kind: 'builtin', id: 'builtin:agent-tool-loop/default' } }))
+    expect(workflow.getWorkflowSettings({ id: 'agent', workflow: { kind: 'builtin', id: 'builtin:agent-tool-loop/default' } }))
       .toEqual({ defaultSendMode: 'queue', threshold: 0.73 });
     expect(workflow.getSmallModel()).toEqual(mockWorkflowConfig.smallModel);
   });

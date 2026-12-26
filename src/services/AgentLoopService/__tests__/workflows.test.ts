@@ -1,43 +1,41 @@
-import { getBuiltinPersonas, resolveWorkflowSettings, sharedWorkflowId } from 'memeloop/mobile';
+import { type AgentDefinition, getBuiltinPersona, resolveWorkflowSettings, sharedWorkflowId } from 'memeloop/mobile';
 import type { MobileAgentStorage } from '../../AgentStorageService';
-import { resolveMobilePersona, storedMobilePersona } from '../persona';
+import { resolveMobilePersona } from '../persona';
 import { localizedMode, readMobileWorkflow, workflowFields, workflowKey } from '../workflows';
 
 it('resolves the Persona setting before the device default and keeps named trees separate from the main tree', async () => {
-  const builtin = getBuiltinPersonas()[0];
-  const profile = storedMobilePersona({
+  const builtin = getBuiltinPersona('memeloop:general-assistant')!;
+  const profile: AgentDefinition = {
     ...builtin,
     id: 'mobile-review',
-    description: undefined,
     contributions: {
       ...builtin.contributions,
       settings: { defaultSendMode: 'queue' },
       promptTrees: { review: [{ id: 'root', text: 'review' }], notes: [{ id: 'root', text: 'notes' }] },
     },
-  });
-  expect(profile).not.toHaveProperty('contributions');
-  expect(profile.description).toBe(profile.name);
-  expect(resolveMobilePersona({ ...profile, description: ' ' }).description).toBe(profile.name);
-  const delta = { agentFrameworkConfig: { promptTrees: { review: [{ id: 'root', text: 'edited' }] } } };
+  };
+  expect(profile.description).toBe(builtin.description);
+  expect(resolveMobilePersona({ ...profile, description: '' }).description).toBe('');
+  const delta = { contributions: { promptTrees: { review: [{ id: 'root', text: 'edited' }] } } };
   const storage = {
     getConversationMeta: () => Promise.resolve({ definitionId: profile.id, instanceDelta: delta }),
     getAgentDefinition: () => Promise.resolve(profile),
   } as unknown as MobileAgentStorage;
-  expect(resolveMobilePersona(profile, delta).agentFrameworkConfig).toMatchObject({
-    prompts: builtin.contributions.prompts,
+  expect(resolveMobilePersona(profile, delta).contributions).toMatchObject({
+    prompts: builtin.contributions!.prompts,
     promptTrees: { review: [{ text: 'edited' }], notes: [{ text: 'notes' }] },
   });
   expect(await readMobileWorkflow(storage, 'local', { [sharedWorkflowId]: { defaultSendMode: 'interrupt' } })).toMatchObject({ defaultSendMode: 'queue' });
 });
 
-it('shares implicit and explicit built-in defaults across personas while isolating inline profiles', () => {
-  const builtin = { id: 'one', scriptReference: { kind: 'builtin' as const, id: 'builtin:agent-tool-loop/default' } };
+it('shares only explicit built-in defaults and isolates inline or absent workflows', () => {
+  const builtin = { id: 'one', workflow: { kind: 'builtin' as const, id: 'builtin:agent-tool-loop/default' } };
   expect(workflowKey({ ...builtin, id: 'two' })).toBe(workflowKey(builtin));
-  expect(workflowKey({ id: 'legacy' })).toBe(workflowKey(builtin));
-  expect(workflowKey({ id: 'review', loopId: 'agent-agent-loop' })).not.toBe(workflowKey(builtin));
+  expect(workflowKey({ id: 'no-module' })).not.toBe(workflowKey(builtin));
+  expect(workflowKey({ id: 'review', workflow: { kind: 'builtin', id: 'builtin:agent-agent-loop/quality-gate' } })).not.toBe(workflowKey(builtin));
   const source = { kind: 'source' as const, source: 'export default function* run() {}' };
-  expect(workflowKey({ id: 'one', scriptReference: source })).not.toBe(workflowKey({ id: 'two', scriptReference: source }));
-  expect(workflowKey({ id: 'one', scriptReference: { kind: 'specifier', specifier: 'project' } })).toBe('specifier:project');
+  expect(workflowKey({ id: 'one', workflow: source })).not.toBe(workflowKey({ id: 'two', workflow: source }));
+  expect(workflowKey({ id: 'one', workflow: { kind: 'specifier', specifier: 'project' } })).toBe('specifier:project');
 });
 
 it('derives valid defaults from custom send modes and hides unsupported host requirements', () => {

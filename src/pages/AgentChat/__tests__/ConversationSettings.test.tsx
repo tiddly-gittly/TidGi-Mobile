@@ -1,4 +1,4 @@
-import type { AgentDeviceRpcClient, PromptNode } from 'memeloop/mobile';
+import type { AgentDeviceRpcClient, PersonaContributions, PromptNode } from 'memeloop/mobile';
 import { AGENT_DEVICE_RPC_METHODS, createAgentDeviceRpcClient, PromptPreviewAuditSessionStore } from 'memeloop/mobile';
 import React from 'react';
 import { getActiveMobileAgentLoopService, type MobileAgentLoopService } from '../../../services/AgentLoopService';
@@ -27,8 +27,8 @@ interface Node {
     onPress(): void;
     onFieldSelect?: (path: string[]) => void;
     onChangeText(text: string): void;
-    onChange(prompts: PromptNode[]): void;
-    prompts: PromptNode[];
+    onChange(contributions: PersonaContributions): void;
+    contributions?: PersonaContributions;
     formFieldsToScrollTo?: string[];
     slot?: string;
     value?: string;
@@ -50,7 +50,7 @@ const { create, act } = jest.requireActual<{
   act: (callback: () => Promise<void>) => Promise<void>;
 }>(require.resolve('react-test-renderer', { paths: [require.resolve('jest-expo/package.json')] }));
 
-const prompts = [{ id: 'root', children: [{ id: 'nested', role: 'system', text: 'original' }] }];
+const prompts: PromptNode[] = [{ id: 'root', children: [{ id: 'nested', role: 'system', text: 'original' }] }];
 function snapshot(text: string) {
   return {
     request: {
@@ -63,7 +63,7 @@ function snapshot(text: string) {
     provenance: [{ source: 'prompt' as const, promptPath: [{ id: 'root' }] }],
   };
 }
-const next = { definitionId: 'definition', definition: { agentFrameworkConfig: { prompts } }, prepared: snapshot('next') };
+const next = { definitionId: 'definition', definition: { contributions: { prompts } }, prepared: snapshot('next') };
 let view: Renderer;
 const control = (testID: string) => view.root.findByProps({ testID }).props;
 const inspector = () => view.root.findAllByType('Inspector')[0]?.props;
@@ -109,8 +109,7 @@ it('combines host and MJS tools without a persona allowlist or a model request',
     id: 'minimal',
     name: 'Minimal',
     description: 'No fixed tool lists',
-    loopId: 'agent-tool-loop',
-    scriptReference: { kind: 'builtin', id: 'builtin:agent-tool-loop/default' },
+    workflow: { kind: 'builtin', id: 'builtin:agent-tool-loop/default' },
   };
   (mobileAgentStorage.getConversationMeta as jest.Mock).mockResolvedValue({ title: 'New', definitionId: profile.id });
   (mobileAgentStorage.getAgentDefinition as jest.Mock).mockResolvedValue(profile);
@@ -124,6 +123,46 @@ it('combines host and MJS tools without a persona allowlist or a model request',
   expect(tools).not.toContain('generateImage');
   expect(new Set(tools).size).toBe(tools.length);
   expect(getConversationToolGroups).toHaveBeenCalledWith('conversation');
+});
+
+it('never offers denied tools or option-only IDs as session choices, even after a synced reset', async () => {
+  (mobileAgentStorage.getConversationMeta as jest.Mock).mockResolvedValue({
+    title: 'Notes',
+    definitionId: 'local',
+    disabledTools: [],
+    instanceDelta: { toolPolicy: { disabledTools: ['localBlocked'], options: { privateOnly: { limit: 4 } } } },
+  });
+  (mobileAgentStorage.getAgentDefinition as jest.Mock).mockResolvedValue({
+    id: 'local',
+    name: 'Local',
+    description: '',
+    toolPolicy: { allowedTools: ['selected', 'hostBlocked'], disabledTools: ['hostBlocked'] },
+  });
+  const getLoopService = jest.fn().mockResolvedValue({ getConversationToolGroups: jest.fn().mockResolvedValue(['hostBlocked', 'localBlocked', 'discovered']) });
+  await flush(() => {
+    view = create(<ConversationSettings mode='conversation' localPeerId='phone' conversationId='conversation' getLoopService={getLoopService} onClose={jest.fn()} />);
+  });
+  expect(view.root.findAllByType('Checkbox').map(box => box.props.label)).toEqual(['discovered', 'selected']);
+});
+
+it('edits the named main slot independently of an explicitly empty primary prompt tree', async () => {
+  const main = [{ id: 'special', text: 'named' }];
+  const savePromptTree = jest.fn().mockResolvedValue(undefined);
+  const preparePromptPreview = jest.fn().mockResolvedValue({ ...next, definition: { contributions: { prompts: [], promptTrees: { main } } } });
+  await open(() => Promise.resolve({ savePromptTree, preparePromptPreview } as unknown as MobileAgentLoopService));
+  await press('prompt-tree-named-main');
+  const editor = view.root.findAllByType('PromptEditor')[0].props;
+  expect(editor.slot).toBe('main');
+  expect(editor.contributions).toEqual({ prompts: [], promptTrees: { main } });
+  await flush(() => {
+    editor.onChange({ ...editor.contributions, promptTrees: { main: [] } });
+  });
+  await press('prompt-source-save');
+  expect(savePromptTree).toHaveBeenCalledWith('conversation', 'definition', main, [], 'main');
+  await press('prompt-tree-main');
+  const primary = view.root.findAllByType('PromptEditor')[0].props;
+  expect(primary.slot).toBeUndefined();
+  expect(primary.contributions?.prompts).toEqual([]);
 });
 
 it('requests only the remote conversation tool groups and saves a standalone opt-out without disclosing local settings', async () => {
@@ -140,7 +179,7 @@ it('requests only the remote conversation tool groups and saves a standalone opt
     title: 'Notes',
     definitionId: 'custom',
     disabledTools: [],
-    instanceDelta: { agentFrameworkConfig: { plugins: [{ toolId: 'phoneOnly' }], disabledTools: ['desktopSearch'] } },
+    instanceDelta: { toolPolicy: { allowedTools: ['phoneOnly'], disabledTools: ['desktopSearch'] } },
   });
   const getLoopService = jest.fn();
   const appendLocalEvent = jest.spyOn(mobileAgentStorage, 'appendLocalEvent');
@@ -161,12 +200,12 @@ it('requests only the remote conversation tool groups and saves a standalone opt
   expect(appendLocalEvent).toHaveBeenCalledWith(expect.objectContaining({ patch: { disabledTools: ['desktopSearch'] } }));
 });
 
-it('renames manually and re-enables a legacy tool without losing its settings or more recent model edits', async () => {
-  const plugin = { id: 'fullReplacement', toolId: 'conversation_send', parameters: { scope: 'local' } };
+it('renames manually and clears a session opt-out without losing tool options or more recent model edits', async () => {
   const meta = {
     title: 'New',
     definitionId: 'memeloop:general-assistant',
-    instanceDelta: { agentFrameworkConfig: { plugins: [{ ...plugin, enabled: false }, { toolId: 'fullReplacement' }] } },
+    disabledTools: ['conversation_send'],
+    instanceDelta: { toolPolicy: { options: { conversation_send: { scope: 'local' }, privateOnly: { scope: 'hidden' } } } },
   };
   const modelConfig = { providerId: 'shared', modelId: 'new' };
   const appendLocalEvent = jest.spyOn(mobileAgentStorage, 'appendLocalEvent');
@@ -180,7 +219,7 @@ it('renames manually and re-enables a legacy tool without losing its settings or
     view = create(<ConversationSettings mode='conversation' localPeerId='phone' conversationId='conversation' getLoopService={getLoopService} onClose={onClose} />);
   });
   const boxes = view.root.findAllByType('Checkbox');
-  expect(boxes.map(box => box.props.label)).not.toContain('fullReplacement');
+  expect(boxes.map(box => box.props.label)).toEqual(['conversation_send']);
   const send = boxes.find(box => box.props.label === 'conversation_send')!;
   expect(send.props.status).toBe('unchecked');
   await flush(() => {
@@ -243,19 +282,19 @@ it('keeps the empty-history notice when an older preview finishes late', async (
 it.each([undefined, 'review'])('reveals the exact nested source in the local tree (%s) and refreshes it after saving', async slot => {
   const savePromptTree = jest.fn().mockResolvedValue(undefined);
   const review = [{ id: 'root', children: [{ id: 'nested', text: 'review only' }] }];
-  const preparePromptPreview = jest.fn().mockResolvedValue({ ...next, definition: { agentFrameworkConfig: { prompts, promptTrees: { review } } } });
+  const preparePromptPreview = jest.fn().mockResolvedValue({ ...next, definition: { contributions: { prompts, promptTrees: { review } } } });
   await open(() => Promise.resolve({ savePromptTree, preparePromptPreview } as unknown as MobileAgentLoopService));
   const path = [...(slot ? ['promptTrees', slot] : ['prompts']), 'root', 'nested'];
   await flush(() => {
     inspector().onFieldSelect!(path);
   });
   const editor = view.root.findAllByType('PromptEditor')[0].props;
-  expect(editor.prompts).toEqual(slot ? review : prompts);
+  expect(editor.contributions).toEqual({ prompts, promptTrees: { review } });
   expect(editor.slot).toBe(slot);
   expect(editor.formFieldsToScrollTo).toEqual(path);
   const updated = [{ id: 'root', children: [{ id: 'nested', text: 'modified' }, { id: 'another', enabled: false }] }];
   await flush(() => {
-    editor.onChange(updated);
+    editor.onChange({ ...editor.contributions, ...(slot ? { promptTrees: { [slot]: updated } } : { prompts: updated }) });
   });
   await press('prompt-source-save');
   expect(savePromptTree).toHaveBeenCalledWith('conversation', 'definition', slot ? review : prompts, updated, slot);

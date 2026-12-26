@@ -14,6 +14,7 @@ import { persistCausalClock } from './causalClock';
 import { type AgentSqlDatabase } from './storagePort';
 import type { CountRow, CursorRow, LocalChatMessageDraft, TimelineCheckpointBatch } from './storageShared';
 import { CURSOR_ORDER_DESC, eventToMessage, messageToEvent, normalizeLocalEventDraft, parseJson } from './storageShared';
+import { sameStoredValue } from './storedJson';
 
 interface MobileEventMutationsContext {
   idFactory: DurableIdFactory;
@@ -98,7 +99,7 @@ export class MobileEventMutations {
           [draft.conversationId, expectedIdleDefinitionId, draft.originNodeId, draft.originNodeId, draft.conversationId],
         );
         if (!idle) throw new Error('mobile_conversation_workflow_changed_or_busy');
-        if (deltaGuard && JSON.stringify((parseJson(idle.metadataJson) as ConversationMeta).instanceDelta) !== JSON.stringify(deltaGuard.previous)) {
+        if (deltaGuard && !sameStoredValue((parseJson(idle.metadataJson) as ConversationMeta).instanceDelta, deltaGuard.previous)) {
           throw new Error('prompt_source_changed');
         }
       }

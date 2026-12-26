@@ -24,7 +24,7 @@ describe('mobile shared session boundary', () => {
     const clients = createMobileAgentSessionClients({
       switchConversationWorkflow,
       getConversationMeta: () => Promise.resolve({ definitionId: 'two', lastMessageTimestamp: 1 }),
-      getAgentDefinition: () => Promise.resolve({ id: 'two', name: 'Next' }),
+      getAgentDefinition: () => Promise.resolve({ id: 'two', name: 'Next', description: '' }),
     } as unknown as MobileAgentStorage, createExecutor());
     const changed = jest.fn();
     const unsubscribe = clients.instanceClient.subscribeToUpdates('conversation', changed);

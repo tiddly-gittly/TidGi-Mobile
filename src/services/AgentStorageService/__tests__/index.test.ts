@@ -221,9 +221,50 @@ describe('MobileAgentStorage', () => {
 
   const storage = () => new MobileAgentStorage(() => Promise.resolve(database));
 
-  it('requires confirmation to replace edited Persona trees, without resetting the model or disabled tools', async () => {
+  it('enforces a stored host denial on direct identity writes despite a user reset and explicit local selection', async () => {
     const current = storage();
-    const previous = { modelConfig: { providerId: 'account', modelId: 'model' }, agentFrameworkConfig: { prompts: [{ id: 'custom' }], disabledTools: ['search'] } };
+    const definition = { id: 'restricted', name: 'Restricted', description: '', toolPolicy: { disabledTools: ['updateConversationIdentity'] } };
+    await current.appendLocalEvent({
+      conversationId: 'restricted-chat',
+      originNodeId: 'phone',
+      eventId: 'init',
+      timestamp: 1,
+      kind: 'metadataPatch',
+      patch: {
+        definitionId: definition.id,
+        executionPeerId: 'phone',
+        disabledTools: [],
+        instanceDelta: { toolPolicy: { allowedTools: ['updateConversationIdentity'], disabledTools: [] } },
+      },
+    });
+    await database.runAsync('INSERT INTO definitions (id, definitionJson) VALUES (?, ?)', [definition.id, JSON.stringify(definition)]);
+    expect(await current.getAgentDefinition(definition.id)).toStrictEqual(definition);
+    expect(await current.listAgentDefinitions()).toStrictEqual([definition]);
+    await expect(current.updateConversationIdentityFromTool('restricted-chat', 'phone', { shortName: 'Blocked' })).rejects.toThrow('disabled');
+    expect(await current.getConversationMeta('restricted-chat')).not.toHaveProperty('shortName');
+  });
+
+  it('refuses incompatible SQLite definitions instead of translating them during lookup or enumeration', async () => {
+    const current = storage();
+    await current.listAgentDefinitions();
+    const invalid = { id: 'invalid', name: 'Invalid', description: '', unsupported: 'incompatible' };
+    await database.runAsync('INSERT INTO definitions (id, definitionJson) VALUES (?, ?)', [invalid.id, JSON.stringify(invalid)]);
+    await expect(current.getAgentDefinition(invalid.id)).rejects.toThrow('unsupported_agent_format');
+    await expect(current.listAgentDefinitions()).rejects.toThrow('unsupported_agent_format');
+  });
+
+  it.each([
+    { prompts: [{ id: 'custom' }], promptTrees: { summary: [{ id: 'detail' }] } },
+    { prompts: [] },
+    { promptTrees: { summary: [] } },
+  ])('requires confirmation to replace edited Persona trees %j without resetting host inputs or policy', async contributions => {
+    const current = storage();
+    const preserved = {
+      modelConfig: { providerId: 'account', modelId: 'model' },
+      toolPolicy: { disabledTools: ['search'], options: { lookup: { limit: 10 } } },
+      workflowInputs: { workspace: 'local' },
+    };
+    const previous = { ...preserved, contributions };
     await current.appendLocalEvent({
       conversationId: 'custom',
       originNodeId: 'phone',
@@ -234,10 +275,10 @@ describe('MobileAgentStorage', () => {
     });
     await expect(current.switchConversationWorkflow('custom', 'phone', 'old', 'new')).rejects.toThrow('confirmation_required');
     await expect(current.switchConversationWorkflow('custom', 'phone', 'old', 'new', {})).rejects.toThrow('prompt_source_changed');
-    const saved = await current.getConversationMeta('custom');
-    await current.switchConversationWorkflow('custom', 'phone', 'old', 'new', saved?.instanceDelta);
+    // Confirmation can come back in a different object key order than the event.
+    await current.switchConversationWorkflow('custom', 'phone', 'old', 'new', { contributions, ...preserved });
     const next = await current.getConversationMeta('custom');
-    expect(next?.instanceDelta).toEqual({ modelConfig: previous.modelConfig, agentFrameworkConfig: { disabledTools: ['search'] } });
+    expect(next?.instanceDelta).toEqual(preserved);
   });
 
   it('switches workflow on an idle local conversation only, preserving history and rejecting stale bindings', async () => {
@@ -2621,7 +2662,7 @@ it('relays main conversation tool choices independently of local settings and cl
   await source.appendLocalEvent({
     ...draft,
     eventId: 'initial',
-    patch: { isUserInitiated: true, title: 'Main', instanceDelta: { private: 'local' } },
+    patch: { isUserInitiated: true, title: 'Main', instanceDelta: { workflowInputs: { private: 'local' } } },
   });
   await source.appendLocalEvent({ ...draft, eventId: 'disable', patch: { disabledTools: ['updateAvatar', 'updateConversationIdentity'] } });
   const page = async (storage: MobileAgentStorage) =>
@@ -2643,12 +2684,20 @@ it('relays main conversation tool choices independently of local settings and cl
     ...draft,
     originNodeId: 'local',
     eventId: 'model',
-    patch: { instanceDelta: { agentFrameworkConfig: { disabledTools: ['updateConversationIdentity'] } } },
+    patch: { instanceDelta: { toolPolicy: { disabledTools: ['updateConversationIdentity'] } } },
   });
   await target.insertMessagesIfAbsent([message('tail', 6)]);
   await target.insertMessagesIfAbsent([message('earlier', 5)]);
   expect(await target.getConversationMeta(conversationId)).toMatchObject({ disabledTools: [], title: 'Manual' });
+  await expect(target.updateConversationIdentityFromTool(conversationId, 'local', { shortName: 'Still blocked' })).rejects.toThrow('disabled');
+  await target.appendLocalEvent({
+    ...draft,
+    originNodeId: 'local',
+    eventId: 'clear-local-policy',
+    patch: { instanceDelta: { toolPolicy: { disabledTools: [] } } },
+  });
   await expect(target.updateConversationIdentityFromTool(conversationId, 'local', { shortName: 'Allowed' })).resolves.toMatchObject({ updated: { shortName: 'Allowed' } });
+  expect(await target.getConversationMeta(conversationId)).toMatchObject({ title: 'Manual', shortName: 'Allowed' });
 });
 
 it('preserves independent short names through message projection and event sync', async () => {

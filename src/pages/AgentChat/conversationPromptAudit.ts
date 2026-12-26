@@ -6,7 +6,7 @@ import { getActiveMobileAgentLoopService, type MobileAgentLoopService } from '..
 import { createSecureDurableId } from '../../services/SecureIdService';
 
 export interface ConversationPromptAudit extends Pick<PromptExecutionInspectorProps, 'audit' | 'controller'> {
-  template?: { definitionId: string } & Pick<PersonaContributions, 'prompts' | 'promptTrees'>;
+  template?: { definitionId: string; contributions?: PersonaContributions };
   release(): void;
 }
 
@@ -79,8 +79,7 @@ export async function openConversationPromptAudit(
     const result = await service.preparePromptPreview(conversationId, draft, signal);
     signal.throwIfAborted();
     audit = store.createSession({ request: result.prepared.request, provenance: result.prepared.provenance });
-    const { prompts, promptTrees } = result.definition.agentFrameworkConfig ?? {};
-    template = { definitionId: result.definitionId, prompts, promptTrees };
+    template = { definitionId: result.definitionId, contributions: result.definition.contributions };
   }
   return {
     audit,

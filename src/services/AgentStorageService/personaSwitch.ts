@@ -1,4 +1,5 @@
-import type { PersonaContributions } from 'memeloop/mobile';
+import { instanceOverrides } from '../AgentLoopService/persona';
+import { sameStoredValue } from './storedJson';
 
 export class ConfirmPersonaSwitch extends Error {
   constructor(public readonly previous: Record<string, unknown>) {
@@ -8,13 +9,10 @@ export class ConfirmPersonaSwitch extends Error {
 
 /** A new Persona must not silently run the previous one's edited tree. Preserve model and tool policy. */
 export function personaSwitchDelta(previous: Record<string, unknown> | undefined, confirmed?: Record<string, unknown>) {
-  const config = previous?.agentFrameworkConfig as PersonaContributions | undefined;
-  if (!previous || !config || !(config.prompts || config.promptTrees || config.settings)) return;
+  if (!previous) return;
+  const { contributions, ...remaining } = instanceOverrides(previous);
+  if (!contributions || !(contributions.prompts || contributions.promptTrees || contributions.settings)) return;
   if (!confirmed) throw new ConfirmPersonaSwitch(previous);
-  if (JSON.stringify(previous) !== JSON.stringify(confirmed)) throw new Error('prompt_source_changed');
-  const remaining = { ...config };
-  delete remaining.prompts;
-  delete remaining.promptTrees;
-  delete remaining.settings;
-  return { ...previous, agentFrameworkConfig: remaining };
+  if (!sameStoredValue(previous, confirmed)) throw new Error('prompt_source_changed');
+  return remaining;
 }
