@@ -769,6 +769,10 @@ describe('Mobile real MemeLoop runtime without WebCrypto', () => {
     }
   });
 
+  // A paired host may have a Wiki hook that is not installed on the phone.
+  // Its settings must survive edits without binding a fake native tool.
+  const optionalHook = { wikiNotes: { optional: true, scope: 'local' } };
+
   it('uses conversation model and Persona overrides in preview and actual execution', async () => {
     installMobileCrypto();
     const storage = new MobileAgentStorage(() => Promise.resolve(testDatabase()));
@@ -820,7 +824,7 @@ describe('Mobile real MemeLoop runtime without WebCrypto', () => {
                 promptTrees: { review: [{ id: 'custom', text: 'review only' }], other: [] },
               },
               workflowInputs: { scope: 'local' },
-              toolPolicy: { options: { conversation_send: { scope: 'local' } } },
+              toolPolicy: { options: optionalHook },
             },
           },
         });
@@ -857,7 +861,7 @@ describe('Mobile real MemeLoop runtime without WebCrypto', () => {
         modelConfig: before?.instanceDelta?.modelConfig,
         contributions: { prompts: nested, promptTrees: { review: [], other: [] } },
         workflowInputs: { scope: 'local' },
-        toolPolicy: { options: { conversation_send: { scope: 'local' } } },
+        toolPolicy: { options: optionalHook },
       });
       await service.savePromptTree(id, definitionId, nested, []);
       const cleared = await service.preparePromptPreview(id, undefined, new AbortController().signal);
@@ -997,7 +1001,7 @@ describe('Mobile real MemeLoop runtime without WebCrypto', () => {
               disabledTools: ['conversation_send'],
               instanceDelta: {
                 workflowInputs: { scope: 'test' },
-                toolPolicy: { options: { conversation_send: { scope: 'local' } } },
+                toolPolicy: { options: optionalHook },
               },
             }),
           },
@@ -1022,10 +1026,10 @@ describe('Mobile real MemeLoop runtime without WebCrypto', () => {
       await saveConversationOptions(storage, { ...options, title: ' Manual ', disabledTools }, 'phone', 'edit');
       const meta = await storage.getConversationMeta(conversationId);
       expect(meta?.disabledTools).toEqual(disabledTools);
-      expect(meta?.instanceDelta?.toolPolicy).toEqual({ options: { conversation_send: { scope: 'local' } } });
+      expect(meta?.instanceDelta?.toolPolicy).toEqual({ options: optionalHook });
       const preview = await service.preparePromptPreview(conversationId, 'test', signal);
       expect(preview.definition.workflowInputs).toEqual({ scope: 'test' });
-      expect(preview.definition.toolPolicy).toEqual({ disabledTools, options: { conversation_send: { scope: 'local' } } });
+      expect(preview.definition.toolPolicy).toEqual({ disabledTools, options: optionalHook });
       expect(preview.definition.contributions).toEqual({ prompts: [{ id: 'system', role: 'system', text: 'Keep this prompt' }] });
       const names = (request: PortableLlmRequest) => request.tools?.map(tool => tool.name);
       expect(names(preview.prepared.request)).toEqual(['runToolScript']);
@@ -1051,7 +1055,7 @@ describe('Mobile real MemeLoop runtime without WebCrypto', () => {
       const enabled = await readConversationOptions(storage, conversationId, signal, () => Promise.resolve(service));
       await saveConversationOptions(storage, { ...enabled, disabledTools: ['updateConversationIdentity'] }, 'phone', 'disable-identity');
       const reenabled = await service.preparePromptPreview(conversationId, 'disabled', signal);
-      expect(reenabled.definition.toolPolicy).toEqual({ disabledTools: ['updateConversationIdentity'], options: { conversation_send: { scope: 'local' } } });
+      expect(reenabled.definition.toolPolicy).toEqual({ disabledTools: ['updateConversationIdentity'], options: optionalHook });
       expect(names(reenabled.prepared.request)).toEqual(['runToolScript']);
       expect((await service.sendMessage(conversationId, 'disabled')).state).toBe('completed');
       const disabled = results.at(1);

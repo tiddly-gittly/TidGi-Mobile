@@ -1,4 +1,5 @@
 import { instanceOverrides } from '../AgentLoopService/persona';
+import { sameStoredValue } from './storedJson';
 
 export class ConfirmPersonaSwitch extends Error {
   constructor(public readonly previous: Record<string, unknown>) {
@@ -12,6 +13,6 @@ export function personaSwitchDelta(previous: Record<string, unknown> | undefined
   const { contributions, ...remaining } = instanceOverrides(previous);
   if (!contributions || !(contributions.prompts || contributions.promptTrees || contributions.settings)) return;
   if (!confirmed) throw new ConfirmPersonaSwitch(previous);
-  if (JSON.stringify(previous) !== JSON.stringify(confirmed)) throw new Error('prompt_source_changed');
+  if (!sameStoredValue(previous, confirmed)) throw new Error('prompt_source_changed');
   return remaining;
 }

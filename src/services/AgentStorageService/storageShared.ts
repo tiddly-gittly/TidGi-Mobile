@@ -3,7 +3,6 @@ import { bytesToHex } from '@noble/hashes/utils';
 import { openDatabaseAsync } from 'expo-sqlite';
 import {
   assertCanonicalChatMessageProjection,
-  canonicalJsonString,
   type ChatMessage,
   type ConversationEvent,
   type ConversationEventCursor,
@@ -12,6 +11,9 @@ import {
 } from 'memeloop';
 import { assertConversationMessageProjection, type ConversationMessageCursor, type ConversationMessageListProjection } from 'memeloop/mobile';
 import { type AgentSqlDatabase, type AgentSqlValue } from './storagePort';
+import { strictJson } from './storedJson';
+
+export { strictJson } from './storedJson';
 
 export type SqlValue = AgentSqlValue;
 
@@ -157,13 +159,6 @@ export const MOBILE_ATTACHMENT_UPLOAD_TTL_MS = 30 * 60 * 1000;
 
 export const MOBILE_ATTACHMENT_RECEIPT_TTL_MS = 24 * 60 * 60 * 1000;
 
-export const STRICT_JSON_LIMITS = {
-  maxBytes: 15 * 1024 * 1024,
-  maxNodes: 1_000_000,
-  maxStringBytes: 15 * 1024 * 1024,
-  maxStringCodeUnits: 15 * 1024 * 1024,
-} as const;
-
 export function defaultDatabaseFactory(): Promise<AgentSqlDatabase> {
   return openDatabaseAsync(MOBILE_AGENT_DATABASE_NAME).then(database => ({
     execAsync: source => database.execAsync(source),
@@ -188,10 +183,6 @@ export function parseMessageProjection(value: string, conversationId?: string): 
   const parsed = parseJson(value);
   assertConversationMessageProjection(parsed, conversationId);
   return parsed;
-}
-
-export function strictJson(value: unknown): string {
-  return canonicalJsonString(value, STRICT_JSON_LIMITS);
 }
 
 export function mobileAttachmentSha256(bytes: Uint8Array): string {

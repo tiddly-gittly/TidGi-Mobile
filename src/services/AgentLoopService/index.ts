@@ -34,6 +34,7 @@ import {
 import { createMobileScriptWorkerSession } from './scriptWorkers';
 
 import { type MobileAgentStorage, mobileAgentStorage } from '../AgentStorageService';
+import { sameStoredValue } from '../AgentStorageService/storedJson';
 import { mobileSha256Hex } from '../MobileCryptoService';
 import { createSecureDurableId, type DurableIdFactory } from '../SecureIdService';
 import { initializeMobileGoalLifecycle } from './goalLifecycle';
@@ -377,7 +378,7 @@ export class MobileAgentLoopService {
     const delta = instanceOverrides(meta.instanceDelta);
     const effective = resolveMobilePersona(definition, delta).contributions;
     const current = slot === undefined ? effective?.prompts ?? [] : effective?.promptTrees && Object.hasOwn(effective.promptTrees, slot) ? effective.promptTrees[slot] : undefined;
-    if (JSON.stringify(current) !== JSON.stringify(prompts)) throw new Error('prompt_source_changed');
+    if (!sameStoredValue(current, prompts)) throw new Error('prompt_source_changed');
     const update = slot === undefined ? { prompts: updated } : { promptTrees: { ...delta.contributions?.promptTrees, [slot]: updated } };
     const contributions = { ...delta.contributions, ...update };
     assertPersonaContributions(contributions);

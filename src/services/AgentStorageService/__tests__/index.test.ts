@@ -275,8 +275,8 @@ describe('MobileAgentStorage', () => {
     });
     await expect(current.switchConversationWorkflow('custom', 'phone', 'old', 'new')).rejects.toThrow('confirmation_required');
     await expect(current.switchConversationWorkflow('custom', 'phone', 'old', 'new', {})).rejects.toThrow('prompt_source_changed');
-    const saved = await current.getConversationMeta('custom');
-    await current.switchConversationWorkflow('custom', 'phone', 'old', 'new', saved?.instanceDelta);
+    // Confirmation can come back in a different object key order than the event.
+    await current.switchConversationWorkflow('custom', 'phone', 'old', 'new', { contributions, ...preserved });
     const next = await current.getConversationMeta('custom');
     expect(next?.instanceDelta).toEqual(preserved);
   });
