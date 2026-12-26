@@ -5,7 +5,7 @@ import {
   type NativePromptExecutionInspectorHandle,
   NativePromptTreeEditor,
 } from '@memeloop/react-ui/native';
-import type { AgentDeviceRpcClient, ConversationModelParameters, PromptNode } from 'memeloop/mobile';
+import type { AgentDeviceRpcClient, ConversationModelParameters, PersonaContributions, PromptNode } from 'memeloop/mobile';
 import { assertAgentModelConfig } from 'memeloop/mobile';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -42,7 +42,8 @@ export function ConversationSettings({ conversationId, localPeerId, client, getL
   const promptContext = useMemo(() => ({ conversationId, client, getLoopService, draft }), [conversationId, client, getLoopService, draft]);
   const [session, setSession] = useState<ConversationPromptAudit>();
   const audit = session?.audit;
-  const [edit, setEdit] = useState<{ path?: string[]; slot?: string; prompts: PromptNode[]; initial: PromptNode[] }>();
+  const [edit, setEdit] = useState<{ path?: string[]; slot?: string; updated?: PersonaContributions; initial: PromptNode[] }>();
+  const editedTree = edit?.slot === undefined ? edit?.updated?.prompts : edit.updated?.promptTrees?.[edit.slot];
   const [refresh, setRefresh] = useState(0);
   const [model, setModel] = useState<ConversationModelParameters>();
   const [options, setOptions] = useState<ConversationOptions>();
@@ -109,15 +110,14 @@ export function ConversationSettings({ conversationId, localPeerId, client, getL
     } else if (!inspectorReference.current?.handleBack()) onClose();
   };
   const saveSource = async () => {
-    if (!template || !edit || busy || client || source !== 'next') return;
+    if (!template || !edit?.updated || !editedTree || editedTree === edit.initial || busy || client || source !== 'next') return;
     setBusy(true);
     setFailed(false);
     try {
       const service = await getLoopService();
-      await service.savePromptTree(conversationId, template.definitionId, edit.initial, edit.prompts, edit.slot);
+      await service.savePromptTree(conversationId, template.definitionId, edit.initial, editedTree, edit.slot);
       if (options?.template) {
-        const update = edit.slot === undefined ? { prompts: edit.prompts } : { promptTrees: { ...template.promptTrees, [edit.slot]: edit.prompts } };
-        setOptions({ ...options, template: { ...options.template, ...update } });
+        setOptions({ ...options, template: { ...options.template, contributions: edit.updated } });
         setEdit(undefined);
         setBusy(false);
       } else setRefresh(value => value + 1);
@@ -149,14 +149,14 @@ export function ConversationSettings({ conversationId, localPeerId, client, getL
   };
   const treeActions = template && !client && source === 'next' && (
     <View>
-      {[undefined, ...Object.keys(template.promptTrees ?? {})].map(slot => (
+      {[undefined, ...Object.keys(template.contributions?.promptTrees ?? {})].map(slot => (
         <Button
           key={slot ?? ''}
-          testID={slot ? `prompt-tree-${slot}` : 'prompt-tree-main'}
+          testID={slot === undefined ? 'prompt-tree-main' : `prompt-tree-named-${slot}`}
           disabled={busy}
           onPress={() => {
-            const prompts = (slot ? template.promptTrees?.[slot] : template.prompts) ?? [];
-            setEdit({ slot, prompts, initial: prompts });
+            const initial = (slot === undefined ? template.contributions?.prompts : template.contributions?.promptTrees?.[slot]) ?? [];
+            setEdit({ slot, initial });
           }}
         >
           {slot ? t('Persona.NamedTree', { slot }) : t('Persona.EditTree')}
@@ -231,7 +231,7 @@ export function ConversationSettings({ conversationId, localPeerId, client, getL
             <Text>{t('AgentChat.Preview.EditScope')}</Text>
             <NativePromptTreeEditor
               slot={edit.slot}
-              prompts={edit.prompts}
+              contributions={edit.updated ?? template?.contributions}
               formFieldsToScrollTo={edit.path}
               disabled={busy}
               labels={{
@@ -249,11 +249,11 @@ export function ConversationSettings({ conversationId, localPeerId, client, getL
                 inline: t('Persona.Inline'),
                 role: (role: NonNullable<PromptNode['role']>) => t(`AgentChat.Preview.Roles.${role}`, { defaultValue: role }),
               }}
-              onChange={(prompts: PromptNode[]) => {
-                setEdit({ ...edit, prompts });
+              onChange={updated => {
+                setEdit({ ...edit, updated });
               }}
             />
-            <Button testID='prompt-source-save' mode='contained' disabled={busy || edit.prompts === edit.initial} onPress={saveSource}>
+            <Button testID='prompt-source-save' mode='contained' disabled={busy || !editedTree || editedTree === edit.initial} onPress={saveSource}>
               {t('Common.Save')}
             </Button>
             <Button disabled={busy} onPress={back}>{t('Common.Cancel')}</Button>
@@ -269,13 +269,13 @@ export function ConversationSettings({ conversationId, localPeerId, client, getL
               {...promptComparisonProps(promptContext, source, i18n)}
               onFieldSelect={!client && source === 'next' && template
                 ? path => {
-                  const prompts = promptTreeAtPath(template, path);
+                  const prompts = promptTreeAtPath(template.contributions, path);
                   const node = prompts && promptAtPath(prompts, path);
                   if (!node) {
                     setFailed(true);
                     return;
                   }
-                  setEdit({ path, slot: path[0] === 'promptTrees' ? path[1] : undefined, prompts, initial: prompts });
+                  setEdit({ path, slot: path[0] === 'promptTrees' ? path[1] : undefined, initial: prompts });
                 }
                 : undefined}
               labels={{

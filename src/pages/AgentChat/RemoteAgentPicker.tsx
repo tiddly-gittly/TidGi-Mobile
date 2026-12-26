@@ -1,4 +1,4 @@
-import type { AgentDefinition, AgentDeviceRpcClient } from 'memeloop/mobile';
+import type { AgentDeviceRpcClient, AgentDeviceRpcGetDefinitionsResponse } from 'memeloop/mobile';
 import { useEffect, useRef, useState } from 'react';
 import { FlatList, StyleSheet } from 'react-native';
 import { ActivityIndicator, Button, Dialog, List, Portal, Text } from 'react-native-paper';
@@ -23,7 +23,7 @@ export interface RemoteAgentPickerProps {
 
 /** Creates the selected definition on its host, then opens the synchronized history. */
 export function RemoteAgentPicker({ client, createConversationId, syncConversation, onCreated, onClose, labels }: RemoteAgentPickerProps) {
-  const [definitions, setDefinitions] = useState<AgentDefinition[]>([]);
+  const [definitions, setDefinitions] = useState<AgentDeviceRpcGetDefinitionsResponse['definitions']>([]);
   const [loading, setLoading] = useState(true);
   const [failed, setFailed] = useState(false);
   const [retry, setRetry] = useState(0);
@@ -34,6 +34,7 @@ export function RemoteAgentPicker({ client, createConversationId, syncConversati
   useEffect(() => {
     const controller = new AbortController();
     pending.current = undefined;
+    setDefinitions([]);
     setCreating(undefined);
     setLoading(true);
     setFailed(false);

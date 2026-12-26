@@ -1,6 +1,6 @@
 import { NativeScheduledTaskEditor, type ScheduledTaskEditorLabels, type ScheduledTaskExecutionTarget, ScheduledTaskFormController } from '@memeloop/react-ui/native';
 import type { StackScreenProps } from '@react-navigation/stack';
-import { type AgentDefinition, type Device, getBuiltinLoopProfile } from 'memeloop/mobile';
+import { type Device, getBuiltinPersona } from 'memeloop/mobile';
 import { type FC, useEffect, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { ScrollView, StyleSheet, Text } from 'react-native';
@@ -21,18 +21,7 @@ export const AgentSchedule: FC<StackScreenProps<RootStackParameterList, 'AgentSc
   const [localPeerId, setLocalPeerId] = useState<string>();
   const [initializationError, setInitializationError] = useState<string>();
   const client = useMemo(() => createMobileScheduledTaskClient(), []);
-  const definition = useMemo<AgentDefinition | null>(() => {
-    const profile = getBuiltinLoopProfile(DEFAULT_AGENT_DEFINITION_ID);
-    if (!profile) return null;
-    return {
-      id: profile.id,
-      name: profile.name,
-      description: profile.description,
-      systemPrompt: profile.systemPrompt ?? '',
-      tools: profile.tools ?? [],
-      version: profile.version ?? '1',
-    };
-  }, []);
+  const definition = useMemo(() => getBuiltinPersona(DEFAULT_AGENT_DEFINITION_ID), []);
   const labels = useMemo<ScheduledTaskEditorLabels>(() => ({
     title: t('ScheduledTask.Title'),
     description: t('ScheduledTask.Description'),

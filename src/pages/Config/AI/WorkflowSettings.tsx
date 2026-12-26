@@ -1,9 +1,8 @@
-import { resolveWorkflowSettings, type WorkflowSetting } from 'memeloop/mobile';
+import { getBuiltinPersonas, resolveWorkflowSettings, type WorkflowSetting } from 'memeloop/mobile';
 import React, { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { View } from 'react-native';
 import { List, Switch, Text, TextInput } from 'react-native-paper';
-import { builtinMobilePersonas } from '../../../services/AgentLoopService/persona';
 import { inspectMobileWorkflow, workflowFields, workflowKey, workflowLabel } from '../../../services/AgentLoopService/workflows';
 import { mobileAgentStorage } from '../../../services/AgentStorageService';
 import { useConfigStore } from '../../../store/config';
@@ -22,8 +21,9 @@ interface WorkflowGroup {
 /** Inspect admitted scripts without creating a model client or starting a run. */
 async function listWorkflows() {
   const groups = new Map<string, WorkflowGroup>();
-  const profiles = new Map([...await mobileAgentStorage.listAgentDefinitions(), ...builtinMobilePersonas()].map(profile => [profile.id, profile]));
+  const profiles = new Map([...await mobileAgentStorage.listAgentDefinitions(), ...getBuiltinPersonas()].map(profile => [profile.id, profile]));
   for (const profile of profiles.values()) {
+    if (!profile.workflow) continue;
     const key = workflowKey(profile);
     const existing = groups.get(key);
     if (existing) {
@@ -32,7 +32,7 @@ async function listWorkflows() {
     }
     const capabilities = await inspectMobileWorkflow(mobileAgentStorage, profile).catch(() => undefined);
     if (!capabilities) continue;
-    const scriptName = profile.scriptReference?.kind === 'source' ? profile.scriptReference.name?.trim() : undefined;
+    const scriptName = profile.workflow.kind === 'source' ? profile.workflow.name?.trim() : undefined;
     groups.set(key, { key, scriptName, names: [profile.name], fields: workflowFields(capabilities) });
   }
   return [...groups.values()].filter(group => Object.keys(group.fields).length > 0);

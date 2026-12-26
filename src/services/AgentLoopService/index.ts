@@ -1,8 +1,6 @@
 /** Mobile host assembly for the shared durable MemeLoop runtime. */
 import type { ProviderModelRoute } from 'memeloop';
 import type {
-  AgentFrameworkContext,
-  AgentInstanceModel,
   AgentInstanceState,
   AgentModelConfig,
   AttachmentReference,
@@ -15,11 +13,13 @@ import type {
   MemeLoopRuntimeUpdate,
   PromptNode,
   WikiTiddlerAttachment,
+  WorkflowContext,
 } from 'memeloop/mobile';
 import {
   agentRunErrorFromUnknown,
   AgentRunFailure,
   assertAgentModelConfig,
+  assertPersonaContributions,
   createAttachmentImageToolHost,
   createConversationInboxCoordinator,
   createMemeLoopRuntime,
@@ -30,7 +30,6 @@ import {
   resolveAgentModelConfig,
   resolveAgentModelRoute,
   sameModelSelection,
-  toStoredPersona,
 } from 'memeloop/mobile';
 import { createMobileScriptWorkerSession } from './scriptWorkers';
 
@@ -40,7 +39,7 @@ import { createSecureDurableId, type DurableIdFactory } from '../SecureIdService
 import { initializeMobileGoalLifecycle } from './goalLifecycle';
 import { createMobileToolRegistry } from './mobileTools';
 import { createMobileModelRegistry, type MobileModelRegistry, resolveMobileCatalogModel } from './modelRoutes';
-import { mobileInstanceDelta, mobileProfile, resolveMobilePersona } from './persona';
+import { instanceOverrides, mobileDefinition, resolveMobilePersona } from './persona';
 import { promptAtPath } from './promptSource';
 
 export interface SendMessageResult {
@@ -130,7 +129,7 @@ export class MobileAgentLoopService {
   private readonly localNodeId: string;
   private readonly idFactory: DurableIdFactory;
   private readonly runtime: MemeLoopRuntime;
-  private readonly frameworkContext: AgentFrameworkContext;
+  private readonly workflowContext: WorkflowContext;
   private readonly recent = new LatestModelRequests(1);
   private readonly activeRuns = new Map<string, {
     cancelError?: unknown;
@@ -166,7 +165,7 @@ export class MobileAgentLoopService {
       providerId: llmProvider.name || 'test-provider',
     },
     private readonly modelProviderRegistry?: MobileModelRegistry,
-    workflow?: Pick<AgentFrameworkContext, 'getWorkflowSettings' | 'resolvePeerModelRoute' | 'defaultModelConfig'> & { getSmallModel?: () => AgentModelConfig | undefined },
+    workflow?: Pick<WorkflowContext, 'getWorkflowSettings' | 'resolvePeerModelRoute' | 'defaultModelConfig'> & { getSmallModel?: () => AgentModelConfig | undefined },
   ) {
     if (localNodeId.trim() === '') throw new Error('mobile_agent_local_peer_id_required');
     this.localNodeId = localNodeId.trim();
@@ -177,13 +176,13 @@ export class MobileAgentLoopService {
       executionNodeId: this.localNodeId,
       idFactory: () => this.idFactory('mobile-agent-goal'),
       getRuntime: () => Promise.resolve(this.runtime),
-      supportsGoal: input => resolveAgentLoopCapabilities(this.frameworkContext, input),
+      supportsGoal: input => resolveAgentLoopCapabilities(this.workflowContext, input),
       onError: error => {
         console.warn('[MobileAgentLoop] Goal continuation failed', error);
       },
     });
     const scriptWorker = createMobileScriptWorkerSession();
-    const context: AgentFrameworkContext = {
+    const context: WorkflowContext = {
       createScriptWorker: scriptWorker.createWorker,
       onModelRequest: this.recent.capture,
       imageTools: createAttachmentImageToolHost({
@@ -270,9 +269,10 @@ export class MobileAgentLoopService {
       },
       resolveAgentDefinition: async (definitionId, options) => {
         options?.signal?.throwIfAborted();
-        const definition = await mobileProfile(storage, definitionId);
+        const definition = await mobileDefinition(storage, definitionId);
         if (!definition) return null;
-        if (!options?.conversationId) return resolveMobilePersona(definition);
+        const unavailableTools = scriptWorker.available() ? [] : ['runToolScript'];
+        if (!options?.conversationId) return resolveMobilePersona(definition, undefined, { unavailableTools });
         const metadata = await storage.getConversationMeta(options.conversationId);
         if (metadata?.lifecycle && metadata.lifecycle.state !== 'active') return null;
         options.signal?.throwIfAborted();
@@ -283,7 +283,7 @@ export class MobileAgentLoopService {
         return {
           ...resolveMobilePersona(definition, delta, {
             disabledTools: metadata?.disabledTools,
-            unavailableTools: scriptWorker.available() ? [] : ['runToolScript'],
+            unavailableTools,
           }),
           ...(modelConfig ? { modelConfig } : {}),
         };
@@ -298,14 +298,13 @@ export class MobileAgentLoopService {
           id: conversationId,
           agentDefId: profile.id,
           messages,
-          version: profile.version,
           status: { state: 'working' as const, modified: new Date() },
           created: new Date(),
-        } as AgentInstanceModel;
+        };
       },
     };
     this.inbox = context.conversationInbox as ConversationInboxCoordinator;
-    this.frameworkContext = context;
+    this.workflowContext = context;
     this.runtime = createMemeLoopRuntime(context, {
       idFactory: () => this.idFactory('mobile-agent-runtime'),
       runStateStore: storage,
@@ -329,7 +328,7 @@ export class MobileAgentLoopService {
 
   /** UI and local continuation both inspect the effective admitted MJS workflow. */
   public async supportsGoal(input: { conversationId: string; definitionId: string }): Promise<boolean> {
-    return (await resolveAgentLoopCapabilities(this.frameworkContext, input)).goal === true;
+    return (await resolveAgentLoopCapabilities(this.workflowContext, input)).goal === true;
   }
 
   public initializeGoals(): Promise<void> {
@@ -370,18 +369,18 @@ export class MobileAgentLoopService {
   }
 
   public async savePromptTree(conversationId: string, definitionId: string, prompts: PromptNode[], updated: PromptNode[], slot?: string) {
-    const definition = await mobileProfile(this.storage, definitionId);
+    const definition = await mobileDefinition(this.storage, definitionId);
     const meta = await this.storage.getConversationMeta(conversationId);
     if (!definition || meta?.definitionId !== definitionId || (meta.lifecycle && meta.lifecycle.state !== 'active') || this.isShuttingDown()) {
       throw new Error('conversation_definition_changed');
     }
-    const delta = mobileInstanceDelta(meta.instanceDelta);
-    const config = delta.agentFrameworkConfig;
-    const effective = resolveMobilePersona(definition, delta).agentFrameworkConfig;
-    const current = slot === undefined ? effective?.prompts ?? [] : effective?.promptTrees?.[slot];
+    const delta = instanceOverrides(meta.instanceDelta);
+    const effective = resolveMobilePersona(definition, delta).contributions;
+    const current = slot === undefined ? effective?.prompts ?? [] : effective?.promptTrees && Object.hasOwn(effective.promptTrees, slot) ? effective.promptTrees[slot] : undefined;
     if (JSON.stringify(current) !== JSON.stringify(prompts)) throw new Error('prompt_source_changed');
-    const update = slot === undefined ? { prompts: updated } : { promptTrees: { ...config?.promptTrees, [slot]: updated } };
-    toStoredPersona({ contributions: update });
+    const update = slot === undefined ? { prompts: updated } : { promptTrees: { ...delta.contributions?.promptTrees, [slot]: updated } };
+    const contributions = { ...delta.contributions, ...update };
+    assertPersonaContributions(contributions);
     await this.storage.appendPromptEdit(
       {
         kind: 'metadataPatch',
@@ -389,7 +388,7 @@ export class MobileAgentLoopService {
         eventId: this.idFactory('prompt-source'),
         originNodeId: this.localNodeId,
         timestamp: Date.now(),
-        patch: { instanceDelta: { ...delta, agentFrameworkConfig: { ...config, ...update } } },
+        patch: { instanceDelta: { ...delta, contributions } },
       },
       definitionId,
       meta.instanceDelta,
@@ -399,21 +398,21 @@ export class MobileAgentLoopService {
   public async getConversationModelParameters(conversationId: string): Promise<ConversationModelParameters> {
     const meta = await this.storage.getConversationMeta(conversationId);
     if (!meta) throw new Error('mobile_conversation_not_found');
-    const definition = await mobileProfile(this.storage, meta.definitionId);
+    const definition = await mobileDefinition(this.storage, meta.definitionId);
     const override = meta.instanceDelta?.modelConfig;
     if (override !== undefined) assertAgentModelConfig(override);
     if (!definition && !override) throw new Error('mobile_agent_definition_not_found');
     const selection = resolveAgentModelConfig({
       definition: definition ?? {},
       instanceDelta: override === undefined ? undefined : { modelConfig: override },
-      hostDefault: this.frameworkContext.defaultModelConfig,
+      hostDefault: this.workflowContext.defaultModelConfig,
     });
     if (selection.ownerPeerId && selection.ownerPeerId !== this.localNodeId) {
-      const route = await this.frameworkContext.resolvePeerModelRoute?.(selection);
+      const route = await this.workflowContext.resolvePeerModelRoute?.(selection);
       if (!route) throw new Error('peer_model_route_unavailable');
       return { selection, model: route.catalogModel ?? resolveMobileCatalogModel(selection.providerId, route.wireModelId) };
     }
-    const route = this.frameworkContext.modelProviderRegistry?.resolve(selection.providerId, selection.modelId);
+    const route = this.workflowContext.modelProviderRegistry?.resolve(selection.providerId, selection.modelId);
     const model = this.modelProviderRegistry?.getCatalogModel
       ? this.modelProviderRegistry.getCatalogModel(selection.providerId, selection.modelId)
       : resolveMobileCatalogModel(selection.providerId, route?.wireModelId ?? selection.modelId);
@@ -438,7 +437,7 @@ export class MobileAgentLoopService {
       eventId: this.idFactory('model-parameters'),
       originNodeId: this.localNodeId,
       timestamp: Date.now(),
-      patch: { instanceDelta: { ...mobileInstanceDelta(meta.instanceDelta), modelConfig: selection } },
+      patch: { instanceDelta: { ...instanceOverrides(meta.instanceDelta), modelConfig: selection } },
     });
     return this.getConversationModelParameters(conversationId);
   }

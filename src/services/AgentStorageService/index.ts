@@ -1,4 +1,4 @@
-import { lifecycleConversationIds, type MessageDetailPageRequest } from 'memeloop/mobile';
+import { effectiveToolPolicy, lifecycleConversationIds, type MessageDetailPageRequest } from 'memeloop/mobile';
 import { MobileAttachmentCache } from './attachmentCache';
 import { MobileAttachmentReader } from './attachmentReader';
 import { MobileAttachmentSync } from './attachmentSync';
@@ -73,6 +73,7 @@ import {
   type GetFullContentMessagePageOptions,
   type GetMessagePageOptions,
 } from 'memeloop/mobile';
+import { assertMobileDefinition, instanceOverrides, mobileDefinition } from '../AgentLoopService/persona';
 import { createSecureDurableId, type DurableIdFactory } from '../SecureIdService';
 import { ExpoMobileAttachmentFileStore, type MobileAttachmentFileStore } from './attachmentFileStore';
 
@@ -493,8 +494,9 @@ export class MobileAgentStorage implements FullAgentStorage, AtomicAgentRetrySto
       if (!meta || (meta.lifecycle?.state ?? 'active') !== 'active' || (meta.executionPeerId ?? originNodeId) !== originNodeId) {
         throw new Error('Conversation is unavailable for naming');
       }
-      const config = meta.instanceDelta?.agentFrameworkConfig as { disabledTools?: string[] } | undefined;
-      if ((meta.disabledTools ?? config?.disabledTools)?.includes('updateConversationIdentity')) throw new Error('updateConversationIdentity is disabled');
+      const definition = await mobileDefinition(this, meta.definitionId);
+      const policy = effectiveToolPolicy(definition?.toolPolicy, instanceOverrides(meta.instanceDelta).toolPolicy, meta.disabledTools);
+      if (policy?.disabledTools?.includes('updateConversationIdentity')) throw new Error('updateConversationIdentity is disabled');
       for (const field of ['title', 'shortName'] as const) {
         const value = input[field];
         if (value === undefined) continue;
@@ -733,12 +735,19 @@ export class MobileAgentStorage implements FullAgentStorage, AtomicAgentRetrySto
       'SELECT definitionJson FROM definitions WHERE id = ?',
       [id],
     );
-    return row ? parseJson(row.definitionJson) as AgentDefinition : null;
+    if (!row) return null;
+    const definition = parseJson(row.definitionJson);
+    assertMobileDefinition(definition, id);
+    return definition;
   }
 
   public async listAgentDefinitions(): Promise<AgentDefinition[]> {
-    const rows = await (await this.database()).getAllAsync<{ definitionJson: string }>('SELECT definitionJson FROM definitions ORDER BY id');
-    return rows.map(row => parseJson(row.definitionJson) as AgentDefinition);
+    const rows = await (await this.database()).getAllAsync<{ id: string; definitionJson: string }>('SELECT id, definitionJson FROM definitions ORDER BY id');
+    return rows.map(row => {
+      const definition = parseJson(row.definitionJson);
+      assertMobileDefinition(definition, row.id);
+      return definition;
+    });
   }
 
   public async saveAgentInstance(meta: AgentInstanceMeta): Promise<void> {

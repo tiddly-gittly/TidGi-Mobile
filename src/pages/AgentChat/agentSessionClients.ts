@@ -19,7 +19,7 @@ import type {
   ChatMessage,
   WikiTiddlerAttachment,
 } from 'memeloop/mobile';
-import { mobileProfile } from '../../services/AgentLoopService/persona';
+import { mobileDefinition } from '../../services/AgentLoopService/persona';
 import type { MobileAgentStorage } from '../../services/AgentStorageService';
 
 const MOBILE_RESIDENT_MESSAGE_LIMIT = 50;
@@ -99,7 +99,7 @@ export function createMobileAgentSessionClients(
     // name must not block the controller's initial local message page.
     const profile = executor.isRemote?.(agentId)
       ? { id: metadata.definitionId, name: metadata.title || metadata.definitionId }
-      : await mobileProfile(storage, metadata.definitionId);
+      : await mobileDefinition(storage, metadata.definitionId);
     if (!profile) throw new Error(`mobile_agent_definition_not_found:${metadata.definitionId}`);
     return {
       id: agentId,
@@ -255,11 +255,7 @@ export function createMobileAgentSessionClients(
         if (listeners.size === 0) statusListeners.delete(agentId);
       };
     },
-    getAgentFrameworkId: async (agentId, options) => {
-      throwIfAborted(options?.signal);
-      return (await runtimeView(agentId, options?.signal)).agentDefId;
-    },
-    getFrameworkConfigSchema: (_frameworkId, options) => {
+    getWorkflowSchema: (_workflow, options) => {
       throwIfAborted(options?.signal);
       return Promise.resolve({});
     },

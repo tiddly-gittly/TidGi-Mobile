@@ -53,7 +53,7 @@ afterEach(async () => {
 });
 
 it('restores the remote name and signals capability recovery without reopening the chat', async () => {
-  const getDefinitions = jest.fn().mockRejectedValueOnce(new Error('offline')).mockResolvedValue({ definitions: [{ id: 'custom', name: 'Planning loop' }] });
+  const getDefinitions = jest.fn().mockRejectedValueOnce(new Error('offline')).mockResolvedValue({ definitions: [{ id: 'custom', name: 'Planning loop', description: '' }] });
   const client = {
     getConversationTimelinePage: jest.fn().mockRejectedValueOnce(new Error('offline')).mockResolvedValue(head('ready')),
     getDefinitions,

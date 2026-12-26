@@ -1,15 +1,17 @@
-import { AGENT_DEVICE_RPC_METHODS, type AgentDefinition, createAgentDeviceRpcClient } from 'memeloop/mobile';
+import { AGENT_DEVICE_RPC_METHODS, type AgentDeviceRpcGetDefinitionsResponse, createAgentDeviceRpcClient } from 'memeloop/mobile';
 import React from 'react';
 
 import { RemoteAgentPicker, type RemoteAgentPickerProps } from '../RemoteAgentPicker';
+
+type DefinitionSummary = AgentDeviceRpcGetDefinitionsResponse['definitions'][number];
 
 jest.mock('react-native', () => {
   const ReactModule = jest.requireActual<typeof React>('react');
   return {
     StyleSheet: { create: <T,>(styles: T) => styles },
     FlatList: ({ data, renderItem, ListEmptyComponent }: {
-      data: AgentDefinition[];
-      renderItem: (value: { item: AgentDefinition }) => React.ReactNode;
+      data: DefinitionSummary[];
+      renderItem: (value: { item: DefinitionSummary }) => React.ReactNode;
       ListEmptyComponent?: React.ReactNode;
     }) =>
       ReactModule.createElement(
@@ -49,15 +51,10 @@ const { create, act } = jest.requireActual<{
   act: (callback: () => Promise<void>) => Promise<void>;
 }>(require.resolve('react-test-renderer', { paths: [require.resolve('jest-expo/package.json')] }));
 
-const definition: AgentDefinition = {
+const definition: DefinitionSummary = {
   id: 'custom-mjs',
   name: 'Planning workflow',
   description: 'Saved script on desktop',
-  systemPrompt: '',
-  tools: [],
-  version: '1',
-  loopId: 'agent-agent-loop',
-  scriptReference: { kind: 'source', name: 'plan.mjs', source: 'export default async function run(ctx) { ctx.finish("done"); }' },
 };
 const labels = { title: 'Choose an agent', loading: 'Loading', empty: 'No agents', error: 'Try again', retry: 'Retry', close: 'Close' };
 let view: TestRenderer | undefined;
@@ -118,10 +115,10 @@ it('selects a real remote definition, retries the same created conversation, syn
 });
 
 it('isolates a late definition response from the previously selected host', async () => {
-  let release!: (response: { definitions: AgentDefinition[] }) => void;
+  let release!: (response: AgentDeviceRpcGetDefinitionsResponse) => void;
   const previousClient = {
     getDefinitions: () =>
-      new Promise<{ definitions: AgentDefinition[] }>(resolve => {
+      new Promise<AgentDeviceRpcGetDefinitionsResponse>(resolve => {
         release = resolve;
       }),
     createAgent: jest.fn(),

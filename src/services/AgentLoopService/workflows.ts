@@ -1,21 +1,21 @@
 import {
-  type LoopProfile,
+  type AgentDefinition,
+  getBuiltinPersonas,
   type LoopScriptCapabilities,
   resolveAgentLoopCapabilities,
   resolveWorkflowSettings,
-  sharedWorkflowId,
   type WorkflowSendMode,
   type WorkflowSetting,
   type WorkflowSettings,
 } from 'memeloop/mobile';
 import type { MobileAgentStorage } from '../AgentStorageService';
-import { builtinMobilePersonas, mobileProfile, resolveMobilePersona } from './persona';
+import { mobileDefinition, resolveMobilePersona } from './persona';
 
 /** Script inspection is independent of credentials, provider setup and run recovery. */
-export function inspectMobileWorkflow(storage: MobileAgentStorage, profile: LoopProfile, conversationId?: string) {
+export function inspectMobileWorkflow(storage: MobileAgentStorage, profile: AgentDefinition, conversationId?: string) {
   return resolveAgentLoopCapabilities({
     storage,
-    resolveAgentDefinition: () => Promise.resolve(resolveMobilePersona(profile)),
+    resolveAgentDefinition: () => Promise.resolve(profile),
   }, { definitionId: profile.id, conversationId });
 }
 
@@ -26,11 +26,11 @@ export async function readMobileWorkflow(
 ) {
   const metadata = await storage.getConversationMeta(conversationId);
   if (!metadata) throw new Error('mobile_conversation_not_found');
-  const definition = await mobileProfile(storage, metadata.definitionId);
+  const definition = await mobileDefinition(storage, metadata.definitionId);
   if (!definition) throw new Error('mobile_agent_definition_not_found');
-  const profile: LoopProfile = resolveMobilePersona(definition, metadata.instanceDelta);
+  const profile = resolveMobilePersona(definition, metadata.instanceDelta, { disabledTools: metadata.disabledTools });
   const capabilities = await inspectMobileWorkflow(storage, profile, conversationId);
-  const preferred = resolveWorkflowSettings(capabilities, preferences[workflowKey(profile)], (profile.contributions ?? profile.agentFrameworkConfig)?.settings).defaultSendMode;
+  const preferred = resolveWorkflowSettings(capabilities, preferences[workflowKey(profile)], profile.contributions?.settings).defaultSendMode;
   return {
     goal: capabilities.goal === true,
     sendModes: capabilities.sendModes,
@@ -38,12 +38,11 @@ export async function readMobileWorkflow(
   };
 }
 
-export function workflowKey(profile: Pick<LoopProfile, 'id' | 'loopId' | 'scriptReference'>): string {
-  const reference = profile.scriptReference;
+export function workflowKey(profile: Pick<AgentDefinition, 'id' | 'workflow'>): string {
+  const reference = profile.workflow;
   if (reference?.kind === 'source') return `profile:${profile.id}`;
   if (reference?.kind === 'specifier') return `specifier:${reference.specifier}`;
-  if (reference) return reference.id;
-  return !profile.loopId || profile.loopId === 'agent-tool-loop' ? sharedWorkflowId : `legacy:${profile.loopId}`;
+  return reference?.id ?? `profile:${profile.id}`;
 }
 
 export interface MobileWorkflowChoice {
@@ -55,7 +54,7 @@ export interface MobileWorkflowChoice {
 /** Mobile has no selected wiki or source approval gate. Only offer admitted, global bundled scripts. */
 export async function mobilePersonaChoices(storage: MobileAgentStorage, currentDefinitionId: string): Promise<MobileWorkflowChoice[]> {
   // Match the runtime's builtin-first resolution, including when a stored prompt shares its script.
-  const profiles = new Map(builtinMobilePersonas().map(profile => [profile.id, profile]));
+  const profiles = new Map<string, AgentDefinition>(getBuiltinPersonas().map(profile => [profile.id, profile]));
   for (const profile of await storage.listAgentDefinitions()) {
     if (!profiles.has(profile.id)) profiles.set(profile.id, profile);
   }
@@ -64,7 +63,7 @@ export async function mobilePersonaChoices(storage: MobileAgentStorage, currentD
     if (profile.id.startsWith('temp-') || !profile.name) continue;
     if (profile.metadata?.workspaceId != null || profile.metadata?.workspaceName != null) continue;
     const key = workflowKey(profile);
-    if (profile.scriptReference?.kind !== 'builtin' && key !== sharedWorkflowId) continue;
+    if (profile.workflow?.kind !== 'builtin') continue;
     choices.set(profile.id, { key, definitionId: profile.id, persona: profile.name });
   }
   if (choices.size < 2) return [];

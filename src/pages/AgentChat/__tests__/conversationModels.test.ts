@@ -28,7 +28,7 @@ it('distinguishes identical routes by key holder and only persists a portable se
   expect(JSON.stringify(options)).not.toMatch(/private-key|private\.invalid/u);
   const appendLocalEvent = jest.fn();
   const storage = {
-    getConversationMeta: () => Promise.resolve({ instanceDelta: { custom: 'preserved' } }),
+    getConversationMeta: () => Promise.resolve({ instanceDelta: { workflowInputs: { custom: 'preserved' }, contributions: { prompts: [] } } }),
     getAgentDefinition: () => Promise.resolve(null),
     appendLocalEvent,
   } as unknown as MobileAgentStorage;
@@ -37,7 +37,9 @@ it('distinguishes identical routes by key holder and only persists a portable se
   expect(await defaultConversationModel(storage, 'custom', 'phone', () => Promise.resolve(sharedSettings))).toEqual(options[1].selection);
   await saveConversationModel(storage, 'chat', 'phone', options[1].selection, 'event');
   expect(appendLocalEvent).toHaveBeenCalledWith(expect.objectContaining({
-    patch: { instanceDelta: { custom: 'preserved', modelConfig: { ownerPeerId: 'desk', providerId: 'common', modelId: 'model' } } },
+    patch: {
+      instanceDelta: { workflowInputs: { custom: 'preserved' }, contributions: { prompts: [] }, modelConfig: { ownerPeerId: 'desk', providerId: 'common', modelId: 'model' } },
+    },
   }));
 });
 
