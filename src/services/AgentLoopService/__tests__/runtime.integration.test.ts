@@ -918,7 +918,7 @@ describe('Mobile real MemeLoop runtime without WebCrypto', () => {
       });
       const signal = new AbortController().signal;
       const options = await readConversationOptions(storage, persona, signal, () => Promise.resolve(service));
-      expect(options.tools).toEqual(expect.arrayContaining(['updateConversationIdentity', 'conversation_readMessages', 'spawnAgent']));
+      expect(options.tools).toEqual(expect.arrayContaining(['updateConversationIdentity', 'conversation_readMessages', 'runChildAgent']));
       const preview = await service.preparePromptPreview(persona, 'test', signal);
       expect(preview.prepared.request.tools?.map(tool => tool.name)).toEqual(['runToolScript']);
     } finally {
@@ -1019,7 +1019,7 @@ describe('Mobile real MemeLoop runtime without WebCrypto', () => {
         }),
       ]);
       const options = await readConversationOptions(storage, conversationId, signal, () => Promise.resolve(service));
-      expect(options.tools).toEqual(expect.arrayContaining(['conversation_send', 'conversation_readMessages', 'updateAvatar', 'spawnAgent']));
+      expect(options.tools).toEqual(expect.arrayContaining(['conversation_send', 'conversation_readMessages', 'updateAvatar', 'runChildAgent']));
       expect(options.tools).not.toContain('generateImage');
       expect(options.disabledTools).toEqual(['conversation_send']);
       const disabledTools = [...options.disabledTools, 'updateAvatar'];
@@ -1041,6 +1041,7 @@ describe('Mobile real MemeLoop runtime without WebCrypto', () => {
       expect(result).toMatchObject({ identity: { updated: { shortName: '小助手' }, protectedFields: ['title'] } });
       expect(result.names).toContain('updateConversationIdentity');
       expect(result.names).toContain('conversation_readMessages');
+      expect(result.names).toContain('runChildAgent');
       for (const id of disabledTools) {
         expect(result.names).not.toContain(id);
         expect(names(requests[0])).not.toContain(id);

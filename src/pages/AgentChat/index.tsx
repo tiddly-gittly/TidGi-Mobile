@@ -4,10 +4,12 @@ import {
   ConversationTimelineWindowController,
   createAgentRunLogDetailLoader,
   createMessageTextDetailLoader,
+  getBackgroundTaskLabels,
   getGoalPanelLabels,
   type MemeLoopChatAdapter,
   type MemeLoopMessageDetailLoader,
   NativeAgentChatView,
+  NativeBackgroundTaskDialog,
   NativeConversationBindingDialog,
   NativeGoalDialog,
   type NativeMemeLoopSendMessageInput,
@@ -43,6 +45,7 @@ import { getConfiguredMobileAgentLoopService } from '../../services/AgentLoopSer
 import { localizedMode } from '../../services/AgentLoopService/workflows';
 import { mobileAgentStorage } from '../../services/AgentStorageService';
 import { attachmentCacheBytes } from '../../services/AgentStorageService/attachmentCachePolicy';
+import { createMobileBackgroundTaskClient } from '../../services/BackgroundTaskService';
 import { mobileConversationBindings } from '../../services/ConversationEntryService';
 import { selectConversationEntry } from '../../services/ConversationEntryService/entrySelection';
 import { deviceNetworkService } from '../../services/DeviceNetworkService';
@@ -60,6 +63,7 @@ import {
   prepareMobileSendMessage,
   releaseMobilePickedAttachment,
 } from './attachmentAdapter';
+import { changeMobileExecutionTarget, executionChangeMessageKey } from './changeExecutionTarget';
 import { MobileConversationDirectoryController, mobileConversationDirectoryErrorMessageKey } from './conversationDirectory';
 import { ConversationHistoryDialog } from './ConversationHistoryDialog';
 import { ConversationModelPicker } from './ConversationModelPicker';
@@ -261,6 +265,7 @@ function AgentChatSessionView({
   const goalLabels = getGoalPanelLabels(i18n.language);
   const insets = useSafeAreaInsets();
   const [goalOpen, setGoalOpen] = useState(false);
+  const [tasksOpen, setTasksOpen] = useState(false);
   const [agentPickerOpen, setAgentPickerOpen] = useState(false);
   const [modelPickerOpen, setModelPickerOpen] = useState(false);
   const [actionsOpen, setActionsOpen] = useState(false);
@@ -274,6 +279,11 @@ function AgentChatSessionView({
     activeExecutionTargetId.startsWith(REMOTE_EXECUTION_TARGET_PREFIX)
       ? remoteClient(activeExecutionTargetId.slice(REMOTE_EXECUTION_TARGET_PREFIX.length))
       : undefined, [activeExecutionTargetId, remoteClient]);
+  const taskOwner = hosts.selected?.trusted ? hosts.selected.peerId : undefined;
+  const taskClient = useMemo(() =>
+    settingsClient && taskOwner && taskOwner !== localPeerId
+      ? createMobileBackgroundTaskClient(settingsClient.backgroundTasks, localPeerId, taskOwner)
+      : undefined, [settingsClient, localPeerId, taskOwner]);
   const remoteSession = useRemoteConversationSync(
     isFocused ? settingsClient : undefined,
     conversationId,
@@ -301,8 +311,15 @@ function AgentChatSessionView({
       resume: async input => (await getLoopService()).goals.resume(input),
       complete: async input => (await getLoopService()).goals.complete(input),
     }), [settingsClient, getLoopService]);
-  const resolveErrorPresentation = useCallback((error: Parameters<typeof resolveMobileAgentErrorPresentation>[0]) =>
-    resolveMobileAgentErrorPresentation(error, {
+  const resolveErrorPresentation = useCallback((error: Parameters<typeof resolveMobileAgentErrorPresentation>[0]) => {
+    const changeMessage = executionChangeMessageKey(error);
+    if (changeMessage) {
+      return {
+        title: t('AgentChat.ExecutionChangeFailed'),
+        message: t(changeMessage),
+      };
+    }
+    return resolveMobileAgentErrorPresentation(error, {
       localize: (messageKey, parameters) => ({ title: t('AgentChat.AgentRunErrorTitle'), message: t(messageKey, { ...parameters }) }),
       settingActionLabel: () => t('AgentChat.ConfigureExternalAPI'),
       ...(settingsClient
@@ -312,7 +329,8 @@ function AgentChatSessionView({
           }),
         }
         : {}),
-    }), [t, settingsClient, remoteName]);
+    });
+  }, [t, settingsClient, remoteName]);
   const handleErrorAction = useCallback((presentation: MemeLoopChatErrorPresentation) => {
     if (!navigationReference.isReady() || presentation.actionId !== 'agent-run-setting' || !presentation.settingTarget) return Promise.resolve();
     setGoalOpen(false);
@@ -497,7 +515,17 @@ function AgentChatSessionView({
     executionTargets,
     activeExecutionTarget: mobileExecutionTarget(activeExecutionTargetId),
     setExecutionTarget: async (target: RemoteAgentExecutionTarget, options?: { restartCurrentTurn?: boolean }) => {
-      await persistMobileExecutionTarget(mobileAgentStorage, conversationId, localPeerId, target, createSecureDurableId('mobile-execution-host'));
+      const changed = await changeMobileExecutionTarget({
+        conversationId,
+        localPeerId,
+        current: mobileExecutionTarget(activeExecutionTargetId),
+        target,
+        storage: mobileAgentStorage,
+        remoteClient,
+        syncConversation: syncExecutionConversation,
+        createId: createSecureDurableId,
+      });
+      if (!changed) return;
       selectMobileExecutionTarget(executionAdapter, conversationId, target, id => {
         setActiveExecutionTargetId(id, true);
       });
@@ -521,6 +549,7 @@ function AgentChatSessionView({
     executionTargets,
     attachmentAccess,
     localPeerId,
+    remoteClient,
     sessionStartError,
     setActiveExecutionTargetId,
   ]);
@@ -606,6 +635,24 @@ function AgentChatSessionView({
             error: t('AgentChat.AgentSelectionFailed'),
             retry: t('AgentChat.RetryConversations'),
             close: t('AgentChat.Close'),
+          }}
+        />
+      )}
+      {tasksOpen && taskClient && taskOwner && (
+        <NativeBackgroundTaskDialog
+          key={`${taskOwner}:${conversationId}`}
+          client={taskClient}
+          conversationId={conversationId}
+          locale={i18n.language}
+          source={remoteName === taskOwner ? t('AgentChat.OtherDevice') : remoteName}
+          topInset={insets.top}
+          bottomInset={insets.bottom}
+          onOpenChild={async id => {
+            await syncExecutionConversation(taskOwner, id);
+            await onConversationChange(id);
+          }}
+          onClose={() => {
+            setTasksOpen(false);
           }}
         />
       )}
@@ -774,6 +821,16 @@ function AgentChatSessionView({
                 setSettings({ mode: 'prompt', draft: draftText.trim() ? draftText : undefined });
               }}
             />
+            {taskClient && (
+              <Menu.Item
+                leadingIcon='clipboard-list-outline'
+                title={getBackgroundTaskLabels(i18n.language).title}
+                onPress={() => {
+                  setActionsOpen(false);
+                  setTasksOpen(true);
+                }}
+              />
+            )}
             <Menu.Item
               leadingIcon='calendar-clock'
               title={t('ScheduledTask.Open')}
