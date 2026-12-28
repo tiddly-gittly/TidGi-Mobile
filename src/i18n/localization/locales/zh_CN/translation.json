@@ -1212,7 +1212,7 @@
     "ParticipantActions": "{{name}} 的头像操作",
     "ParticipantUpload": "上传头像",
     "ParticipantGenerate": "生成头像",
-    "ParticipantGeneratePrompt": "请使用 generateImage 为 {{name}} 生成头像，然后使用 updateAvatar 设置生成的附件。请先说明你准备生成的图像。"
+    "ParticipantGeneratePrompt": "请使用 image-generate 为 {{name}} 生成头像，然后使用 conversation-set-avatar 设置生成的附件。请先说明你准备生成的图像。"
   },
   "ScheduledTask": {
     "Title": "智能体计划任务",

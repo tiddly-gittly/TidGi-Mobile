@@ -272,7 +272,7 @@ export class MobileAgentLoopService {
         options?.signal?.throwIfAborted();
         const definition = await mobileDefinition(storage, definitionId);
         if (!definition) return null;
-        const unavailableTools = scriptWorker.available() ? [] : ['runToolScript'];
+        const unavailableTools = scriptWorker.available() ? [] : ['run-tool-script'];
         if (!options?.conversationId) return resolveMobilePersona(definition, undefined, { unavailableTools });
         const metadata = await storage.getConversationMeta(options.conversationId);
         if (metadata?.lifecycle && metadata.lifecycle.state !== 'active') return null;

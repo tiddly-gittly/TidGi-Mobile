@@ -1,4 +1,4 @@
-import { effectiveToolPolicy, lifecycleConversationIds, type MessageDetailPageRequest } from 'memeloop/mobile';
+import { conversationIdentityTool, effectiveToolPolicy, lifecycleConversationIds, type MessageDetailPageRequest } from 'memeloop/mobile';
 import { MobileAttachmentCache } from './attachmentCache';
 import { MobileAttachmentReader } from './attachmentReader';
 import { MobileAttachmentSync } from './attachmentSync';
@@ -496,7 +496,7 @@ export class MobileAgentStorage implements FullAgentStorage, AtomicAgentRetrySto
       }
       const definition = await mobileDefinition(this, meta.definitionId);
       const policy = effectiveToolPolicy(definition?.toolPolicy, instanceOverrides(meta.instanceDelta).toolPolicy, meta.disabledTools);
-      if (policy?.disabledTools?.includes('updateConversationIdentity')) throw new Error('updateConversationIdentity is disabled');
+      if (policy?.disabledTools?.includes(conversationIdentityTool.toolId)) throw new Error(`${conversationIdentityTool.toolId} is disabled`);
       for (const field of ['title', 'shortName'] as const) {
         const value = input[field];
         if (value === undefined) continue;

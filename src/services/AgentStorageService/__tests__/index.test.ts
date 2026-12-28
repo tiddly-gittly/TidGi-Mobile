@@ -221,9 +221,9 @@ describe('MobileAgentStorage', () => {
 
   const storage = () => new MobileAgentStorage(() => Promise.resolve(database));
 
-  it('enforces a stored host denial on direct identity writes despite a user reset and explicit local selection', async () => {
+  it.each(['conversation-set-identity', 'updateConversationIdentity'])('enforces stored %s denial despite a user reset and explicit local selection', async toolId => {
     const current = storage();
-    const definition = { id: 'restricted', name: 'Restricted', description: '', toolPolicy: { disabledTools: ['updateConversationIdentity'] } };
+    const definition = { id: 'restricted', name: 'Restricted', description: '', toolPolicy: { disabledTools: [toolId] } };
     await current.appendLocalEvent({
       conversationId: 'restricted-chat',
       originNodeId: 'phone',
@@ -234,7 +234,7 @@ describe('MobileAgentStorage', () => {
         definitionId: definition.id,
         executionPeerId: 'phone',
         disabledTools: [],
-        instanceDelta: { toolPolicy: { allowedTools: ['updateConversationIdentity'], disabledTools: [] } },
+        instanceDelta: { toolPolicy: { allowedTools: ['conversation-set-identity'], disabledTools: [] } },
       },
     });
     await database.runAsync('INSERT INTO definitions (id, definitionJson) VALUES (?, ?)', [definition.id, JSON.stringify(definition)]);
@@ -2664,14 +2664,14 @@ it('relays main conversation tool choices independently of local settings and cl
     eventId: 'initial',
     patch: { isUserInitiated: true, title: 'Main', instanceDelta: { workflowInputs: { private: 'local' } } },
   });
-  await source.appendLocalEvent({ ...draft, eventId: 'disable', patch: { disabledTools: ['updateAvatar', 'updateConversationIdentity'] } });
+  await source.appendLocalEvent({ ...draft, eventId: 'disable', patch: { disabledTools: ['conversation-set-avatar', 'conversation-set-identity'] } });
   const page = async (storage: MobileAgentStorage) =>
     (await mainConversationSyncStorage(storage).getConversationEventPage(conversationId, { direction: 'forward', limit: 50 })).items;
   const first = await page(source);
   expect(first[0]).toMatchObject({ patch: { title: 'Main' } });
   expect(first[0]).not.toHaveProperty('patch.instanceDelta');
   await mainConversationSyncStorage(relay).insertEventsIfAbsent(first);
-  expect((await relay.getConversationMeta(conversationId))?.disabledTools).toEqual(['updateAvatar', 'updateConversationIdentity']);
+  expect((await relay.getConversationMeta(conversationId))?.disabledTools).toEqual(['conversation-set-avatar', 'conversation-set-identity']);
   await expect(relay.updateConversationIdentityFromTool(conversationId, 'phone', { shortName: 'Blocked' })).rejects.toThrow('disabled');
   await relay.appendLocalEvent({ ...draft, eventId: 'clear', originNodeId: 'phone', patch: { disabledTools: [] } });
   await relay.appendLocalEvent({ ...draft, eventId: 'rename', originNodeId: 'phone', patch: { title: 'Manual' } });
@@ -2684,7 +2684,7 @@ it('relays main conversation tool choices independently of local settings and cl
     ...draft,
     originNodeId: 'local',
     eventId: 'model',
-    patch: { instanceDelta: { toolPolicy: { disabledTools: ['updateConversationIdentity'] } } },
+    patch: { instanceDelta: { toolPolicy: { disabledTools: ['conversation-set-identity'] } } },
   });
   await target.insertMessagesIfAbsent([message('tail', 6)]);
   await target.insertMessagesIfAbsent([message('earlier', 5)]);
