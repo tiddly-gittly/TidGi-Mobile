@@ -970,7 +970,7 @@
     "Purge": "完全に削除",
     "ConfirmPurge": "同期中のすべての端末からこの会話を完全に削除しますか？",
     "CancelPurge": "キャンセル",
-    "ParticipantGeneratePrompt": "generateImage を使って {{name}} のアバターを生成し、updateAvatar で生成した添付ファイルを設定してください。最初に提案する画像を説明してください。",
+    "ParticipantGeneratePrompt": "image-generate を使って {{name}} のアバターを生成し、conversation-set-avatar で生成した添付ファイルを設定してください。最初に提案する画像を説明してください。",
     "ParticipantGenerate": "アバターを生成",
     "ParticipantUpload": "アバターをアップロード",
     "ParticipantActions": "{{name}} のアバター操作",

@@ -1234,7 +1234,7 @@
     "ParticipantActions": "Avatar actions for {{name}}",
     "ParticipantUpload": "Upload avatar",
     "ParticipantGenerate": "Generate avatar",
-    "ParticipantGeneratePrompt": "Generate an avatar for {{name}} using generateImage, then use updateAvatar with the generated attachment. Please explain your proposed image first."
+    "ParticipantGeneratePrompt": "Generate an avatar for {{name}} using image-generate, then use conversation-set-avatar with the generated attachment. Please explain your proposed image first."
   },
   "ScheduledTask": {
     "Title": "Scheduled agent tasks",

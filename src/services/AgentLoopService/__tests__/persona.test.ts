@@ -50,10 +50,10 @@ it('keeps host exclusions through explicit selections, per-tool options, synced 
       options: { search: { limit: 5, approval: { mode: 'auto' } }, extra: { approval: { mode: 'auto' }, scope: 'local' } },
     },
   };
-  const profile = resolveMobilePersona(definition, delta, { disabledTools: [], unavailableTools: ['runToolScript'] });
+  const profile = resolveMobilePersona(definition, delta, { disabledTools: [], unavailableTools: ['run-tool-script'] });
   expect(profile.toolPolicy).toStrictEqual({
     allowedTools: ['search'],
-    disabledTools: ['blocked', 'private', 'runToolScript'],
+    disabledTools: ['blocked', 'private', 'run-tool-script'],
     options: { search: { limit: 5, source: 'notes', approval: { mode: 'confirm', denyPatterns: ['private/*'] } }, other: { compact: true }, extra: { scope: 'local' } },
   });
   expect(profile.contributions).toBeUndefined();

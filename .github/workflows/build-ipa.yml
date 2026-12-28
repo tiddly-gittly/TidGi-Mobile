@@ -25,7 +25,8 @@ on:
 jobs:
   build-ios:
     name: Build iOS IPA
-    runs-on: macos-latest
+    # Use a standard Intel host while ARM runners are scarce; the target remains a generic iOS device.
+    runs-on: macos-26-intel
     steps:
       - uses: actions/checkout@v5
       - uses: pnpm/action-setup@v4
@@ -45,9 +46,9 @@ jobs:
         name: Setup pnpm cache
         with:
           path: ${{ env.STORE_PATH }}
-          key: ${{ runner.os }}-pnpm-store-${{ hashFiles('**/pnpm-lock.yaml') }}
+          key: ${{ runner.os }}-${{ runner.arch }}-pnpm-store-${{ hashFiles('**/pnpm-lock.yaml') }}
           restore-keys: |
-            ${{ runner.os }}-pnpm-store-
+            ${{ runner.os }}-${{ runner.arch }}-pnpm-store-
 
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
@@ -89,7 +90,9 @@ jobs:
           # CocoaPods projects embed the resolved pnpm React Native path. Restore
           # only a cache built from the same native and JavaScript dependency graph.
           path: ios/Pods
-          key: ${{ runner.os }}-pods-${{ hashFiles('ios/Podfile', 'ios/Podfile.properties.json', 'package.json', 'pnpm-lock.yaml') }}
+          key: ${{ runner.os }}-${{ runner.arch }}-pods-${{ hashFiles('ios/Podfile', 'ios/Podfile.properties.json', 'package.json', 'pnpm-lock.yaml') }}
+          restore-keys: |
+            ${{ runner.os }}-${{ runner.arch }}-pods-${{ hashFiles('ios/Podfile', 'ios/Podfile.properties.json', 'package.json', 'pnpm-lock.yaml') }}-
 
       - name: Install CocoaPods dependencies
         run: cd ios && pod install --repo-update

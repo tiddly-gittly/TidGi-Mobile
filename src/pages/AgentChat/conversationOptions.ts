@@ -1,7 +1,18 @@
-import type { AgentDeviceRpcClient } from 'memeloop/mobile';
+import { type AgentDeviceRpcClient, effectiveToolPolicy } from 'memeloop/mobile';
 import type { MobileAgentLoopService } from '../../services/AgentLoopService';
 import { mobileDefinition, resolveMobilePersona } from '../../services/AgentLoopService/persona';
 import type { MobileAgentStorage } from '../../services/AgentStorageService';
+
+// Normalize only synced opt-outs. Executor restrictions are not editable
+// preferences and must never be copied into a conversation metadata patch.
+function conversationOptOuts(selection?: string[]) {
+  return effectiveToolPolicy(undefined, undefined, selection)?.disabledTools ?? [];
+}
+
+function sameOptOuts(left: string[], right: string[]) {
+  const ids = new Set(left);
+  return ids.size === right.length && right.every(id => ids.has(id));
+}
 
 export async function readConversationOptions(
   storage: MobileAgentStorage,
@@ -13,7 +24,7 @@ export async function readConversationOptions(
   const meta = await storage.getConversationMeta(conversationId, { signal });
   if (!meta) throw new Error('mobile_conversation_not_found');
   const { definitionId, title } = meta;
-  const disabledTools = meta.disabledTools ?? [];
+  const disabledTools = conversationOptOuts(meta.disabledTools);
   // Renaming must also work offline, without a model or an available execution host.
   const definition = client ? undefined : await mobileDefinition(storage, definitionId);
   const profile = definition && resolveMobilePersona(definition, meta.instanceDelta);
@@ -32,15 +43,16 @@ export async function readConversationOptions(
 export type ConversationOptions = Awaited<ReturnType<typeof readConversationOptions>>;
 
 export async function saveConversationOptions(storage: MobileAgentStorage, options: ConversationOptions, originNodeId: string, eventId: string) {
-  const { conversationId, definitionId, initial, disabledTools } = options;
+  const { conversationId, definitionId, initial } = options;
+  const disabledTools = conversationOptOuts(options.disabledTools);
   const title = options.title.trim();
   const rename = options.title !== initial.title && title !== initial.title && title !== '';
-  const changeTools = disabledTools.length !== initial.disabledTools.length || disabledTools.some(id => !initial.disabledTools.includes(id));
+  const changeTools = !sameOptOuts(disabledTools, initial.disabledTools);
   if (!rename && !changeTools) return;
   const meta = await storage.getConversationMeta(conversationId);
   if (!meta || meta.definitionId !== definitionId || (meta.lifecycle && meta.lifecycle.state !== 'active')) throw new Error('conversation_definition_changed');
-  const current = meta.disabledTools ?? [];
-  if ((rename && meta.title !== initial.title) || (changeTools && JSON.stringify(current) !== JSON.stringify(initial.disabledTools))) {
+  const current = conversationOptOuts(meta.disabledTools);
+  if ((rename && meta.title !== initial.title) || (changeTools && !sameOptOuts(current, initial.disabledTools))) {
     throw new Error('conversation_settings_changed');
   }
   await storage.appendLocalEvent({
