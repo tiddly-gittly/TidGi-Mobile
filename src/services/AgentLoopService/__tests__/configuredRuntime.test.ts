@@ -30,7 +30,7 @@ jest.mock('memeloop/mobile', () => ({
   AgentRunFailure: class extends Error {},
   createMissingProviderSettingAgentRunError: () => 'provider key required',
 }));
-jest.mock('memeloop/mobile/providers', () => ({ createFetchLLMProvider: (options: { name: string }) => mockProviderFactory(options) }));
+jest.mock('@memeloop/ai-sdk/provider', () => ({ createAiSdkProvider: (options: { name: string }) => mockProviderFactory(options) }));
 jest.mock('../../../store/config', () => ({ useConfigStore: { getState: () => mockWorkflowConfig } }));
 jest.mock('../../AgentStorageService', () => ({
   mobileAgentStorage: { goals: { listActive: (peerId: string) => mockListActive(peerId) }, listActive: () => mockActiveRuns() },

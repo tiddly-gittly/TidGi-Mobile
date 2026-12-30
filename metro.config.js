@@ -13,6 +13,7 @@ const {
 // Get the project root
 const projectRoot = __dirname;
 const linkedPackageRoots = [
+  '@memeloop/ai-sdk',
   '@memeloop/libp2p',
   '@memeloop/react-ui',
   'memeloop',
@@ -32,6 +33,14 @@ module.exports = {
   watchFolders: [projectRoot, ...linkedPackageRoots],
   resolver: {
     ...resolver,
+    resolveRequest(context, name, platform) {
+      // Only the factory subpath avoids loading the vendor catalog and Node-only dependencies.
+      if (name === '@memeloop/ai-sdk' || (name.startsWith('@memeloop/ai-sdk/') && name !== '@memeloop/ai-sdk/provider')) {
+        throw new Error('Use @memeloop/ai-sdk/provider in native bundles');
+      }
+      const resolve = resolver.resolveRequest ?? context.resolveRequest;
+      return resolve(context, name, platform);
+    },
     unstable_enableSymlinks: true,
     sourceExts: [...sourceExts, 'mjs', 'sql'],
     assetExts: [...assetExts, 'zip'],
