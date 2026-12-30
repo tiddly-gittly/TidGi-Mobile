@@ -15,7 +15,8 @@ module.exports = {
   moduleNameMapper: {
     '^memeloop$': '<rootDir>/node_modules/memeloop/dist/mobile.js',
     '^memeloop/mobile$': '<rootDir>/node_modules/memeloop/dist/mobile.js',
-    '^memeloop/mobile/providers$': '<rootDir>/node_modules/memeloop/dist/mobile-providers.js',
+    '^@memeloop/ai-sdk/provider$': '<rootDir>/node_modules/@memeloop/ai-sdk/dist/provider.js',
+    '^memeloop/llm-providers$': '<rootDir>/node_modules/memeloop/dist/llm-providers.js',
     '^memeloop/testing$': '<rootDir>/node_modules/memeloop/dist/testing.js',
   },
   // MemeLoop's canonical encoder deliberately rejects foreign-realm object

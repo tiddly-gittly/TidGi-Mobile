@@ -1,6 +1,6 @@
 import { createOpenAI } from '@ai-sdk/openai';
+import { createAiSdkProvider } from '@memeloop/ai-sdk/provider';
 import type { ProviderAccountConfig } from 'memeloop/mobile';
-import { createFetchLLMProvider } from 'memeloop/mobile/providers';
 import type { AISettings } from '../ExternalAPIService/config';
 import { loadCachedModelCatalog } from '../ModelCatalogService';
 import { createMobileModelRegistry } from './modelRoutes';
@@ -26,7 +26,7 @@ export async function createLocalModelBindings(settings: AISettings) {
     return account.models.map(model => ({
       catalogProviderId: account.catalogProviderId,
       route: { providerId: account.id, modelId: model.id, wireModelId: model.wireModelId, apiMode: model.apiMode, limit: model.limit },
-      provider: createFetchLLMProvider({
+      provider: createAiSdkProvider({
         name: account.id,
         modelId: model.id,
         apiMode: model.apiMode,

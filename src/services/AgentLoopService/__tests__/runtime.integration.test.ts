@@ -948,7 +948,7 @@ describe('Mobile real MemeLoop runtime without WebCrypto', () => {
               source: `export default async ({tools}) => {
                 const groups = await Promise.all((await tools.tree()).map(({root}) => tools.tree(root, {limit: 100})));
                 const names = groups.flat().map(tool => tool.name);
-                const matches = await tools.search('conversation-read-messages');
+                const { items: matches } = await tools.search('conversation-read-messages');
                 const details = await tools.describe('conversation-read-messages');
                 await tools.call('conversation-read-messages', {conversationId: 'limited', tail: 1});
                 let identity;
