@@ -5,9 +5,9 @@ settings:
   excludeLinksFromLockfile: false
 
 overrides:
-  '@memeloop/libp2p': 0.6.3
-  memeloop: 0.10.0
-  '@memeloop/react-ui': 0.7.2
+  '@memeloop/libp2p': 0.6.4
+  memeloop: 0.10.1
+  '@memeloop/react-ui': 0.7.3
 
 importers:
 
@@ -20,14 +20,14 @@ importers:
         specifier: ^15.0.3
         version: 15.0.3(expo-font@14.0.11(expo@54.0.33(@babel/core@7.26.8(supports-color@8.1.1))(react-native-webview@13.15.0(react-native@0.81.5(@babel/core@7.26.8(supports-color@8.1.1))(@types/react@19.1.17)(react@19.1.0)(supports-color@8.1.1))(react@19.1.0))(react-native@0.81.5(@babel/core@7.26.8(supports-color@8.1.1))(@types/react@19.1.17)(react@19.1.0)(supports-color@8.1.1))(react@19.1.0)(supports-color@8.1.1))(react-native@0.81.5(@babel/core@7.26.8(supports-color@8.1.1))(@types/react@19.1.17)(react@19.1.0)(supports-color@8.1.1))(react@19.1.0))(react-native@0.81.5(@babel/core@7.26.8(supports-color@8.1.1))(@types/react@19.1.17)(react@19.1.0)(supports-color@8.1.1))(react@19.1.0)
       '@memeloop/ai-sdk':
-        specifier: 0.1.0
-        version: 0.1.0(memeloop@0.10.0)(supports-color@8.1.1)
+        specifier: 0.1.1
+        version: 0.1.1(memeloop@0.10.1)(supports-color@8.1.1)
       '@memeloop/libp2p':
-        specifier: 0.6.3
-        version: 0.6.3(memeloop@0.10.0)
+        specifier: 0.6.4
+        version: 0.6.4(memeloop@0.10.1)
       '@memeloop/react-ui':
-        specifier: 0.7.2
-        version: 0.7.2(e4d4ed981d1cbec7777c4504c22526bb)
+        specifier: 0.7.3
+        version: 0.7.3(95768d6761e54eabcc8f987464986bc8)
       '@noble/ed25519':
         specifier: ^2.2.3
         version: 2.3.0
@@ -164,8 +164,8 @@ importers:
         specifier: ^4.17.21
         version: 4.17.21
       memeloop:
-        specifier: 0.10.0
-        version: 0.10.0
+        specifier: 0.10.1
+        version: 0.10.1
       p-timeout:
         specifier: ^6.1.4
         version: 6.1.4
@@ -2641,18 +2641,18 @@ packages:
   '@libp2p/websockets@10.1.21':
     resolution: {integrity: sha512-2iItZGEfTlGFUEcFCghtlsIiQ+fBowopysBB/8ya0MvZkRic/6o9oSklWT5pWDmXtmqmbp1Dko/iLcBOhDOgFw==}
 
-  '@memeloop/ai-sdk@0.1.0':
-    resolution: {integrity: sha512-sLH6mG+iiLe5REElYexY+Blp5ZaPLxlgqPIdysVApqEg//ht9PxYYY4lz2ROtGwaPlBohTcl97gbyPBd3pw8kw==}
+  '@memeloop/ai-sdk@0.1.1':
+    resolution: {integrity: sha512-W/q5eRtHmB7yFvnO0Wym8IcOfeqfCe0vWr6w249x510j19ykv+vEMg840ng/FPfC/u2kvhoVx2bZQ/WtlD7CaA==}
     peerDependencies:
-      memeloop: 0.10.0
+      memeloop: 0.10.1
 
-  '@memeloop/libp2p@0.6.3':
-    resolution: {integrity: sha512-2gYgFOc7t9/InKEUPo1+C1QQ1im08vsu8yi/fL5crSE1Hgfsu0bwvGJyIEUXkKGeFoCEhVMe5dTZy1pAageq7Q==}
+  '@memeloop/libp2p@0.6.4':
+    resolution: {integrity: sha512-w9shcI9ULpwvTGQ1Xf9bObuxAVjRA7wflZnDPR3U1Viau/KrTA7nEnN/rZirp2TYjs1xjJYVSz1fgHilVdDfDg==}
     peerDependencies:
-      memeloop: 0.10.0
+      memeloop: 0.10.1
 
-  '@memeloop/react-ui@0.7.2':
-    resolution: {integrity: sha512-mnJh7YGdGEq/ip+TlSNixVQ6b7RDTA1megA6dUJA7PW9GkNeC45Xp74Dwj5TGv36a4D4KttJXlJe1MlixMoUOg==}
+  '@memeloop/react-ui@0.7.3':
+    resolution: {integrity: sha512-acxZtw/WA7oTTsta0qfcg4vLl31tQ6shgajUZCEOIYu2P1HSFKdBUj28vihQldrzKYMwe5GK2kvPwuUbKBJtDA==}
     peerDependencies:
       '@assistant-ui/react': ^0.15.16
       '@emotion/react': '>=11.0.0 <12.0.0'
@@ -2664,7 +2664,7 @@ packages:
       '@rjsf/utils': '>=6.0.0'
       '@rjsf/validator-ajv8': '>=6.0.0'
       material-ui-cron: '>=2.0.0'
-      memeloop: 0.10.0
+      memeloop: 0.10.1
       react: '>=18.0.0'
       react-dom: '>=18.0.0'
       react-native: '>=0.78.0'
@@ -7483,8 +7483,8 @@ packages:
   mdn-data@2.0.14:
     resolution: {integrity: sha512-dn6wd0uw5GsdswPFfsgMp5NSB0/aDe6fK94YJV/AJDYXL6HVLWBsxeq7js7Ad+mU2K9LAlwpk6kN2D5mwCPVow==}
 
-  memeloop@0.10.0:
-    resolution: {integrity: sha512-TzoQAlroC3EbihM0N52IDT3IoH0PvkaQFSFKagg/G16Mi9rCkEZPUnXDioxxeeOpRdK77+dpwnUyhVDUe6okCg==}
+  memeloop@0.10.1:
+    resolution: {integrity: sha512-kKGvOqJpX5pi6OHO4nPoS3X1kuTOKhE/sNZ+g6YjdGYx78YG1TOg1G+w7RAd2dO4wfn4u6KvqUGteGutSRuVDQ==}
 
   memize@2.1.1:
     resolution: {integrity: sha512-8Nl+i9S5D6KXnruM03Jgjb+LwSupvR13WBr4hJegaaEyobvowCVupi79y2WSiWvO1mzBWxPwEYE5feCe8vyA5w==}
@@ -10132,31 +10132,31 @@ snapshots:
 
   '@adobe/css-tools@4.4.4': {}
 
-  '@ai-sdk/anthropic@4.0.129(zod@4.4.3)':
+  '@ai-sdk/anthropic@4.0.129(zod@4.6.7)':
     dependencies:
       '@ai-sdk/provider': 4.0.43
-      '@ai-sdk/provider-utils': 5.0.99(zod@4.4.3)
-      zod: 4.4.3
+      '@ai-sdk/provider-utils': 5.0.99(zod@4.6.7)
+      zod: 4.6.7
 
-  '@ai-sdk/azure@4.0.153(zod@4.4.3)':
+  '@ai-sdk/azure@4.0.153(zod@4.6.7)':
     dependencies:
-      '@ai-sdk/deepseek': 3.0.105(zod@4.4.3)
-      '@ai-sdk/openai': 4.0.145(zod@4.4.3)
+      '@ai-sdk/deepseek': 3.0.105(zod@4.6.7)
+      '@ai-sdk/openai': 4.0.145(zod@4.6.7)
       '@ai-sdk/provider': 4.0.43
-      '@ai-sdk/provider-utils': 5.0.99(zod@4.4.3)
-      zod: 4.4.3
+      '@ai-sdk/provider-utils': 5.0.99(zod@4.6.7)
+      zod: 4.6.7
 
-  '@ai-sdk/cohere@4.0.104(zod@4.4.3)':
+  '@ai-sdk/cohere@4.0.104(zod@4.6.7)':
     dependencies:
       '@ai-sdk/provider': 4.0.43
-      '@ai-sdk/provider-utils': 5.0.99(zod@4.4.3)
-      zod: 4.4.3
+      '@ai-sdk/provider-utils': 5.0.99(zod@4.6.7)
+      zod: 4.6.7
 
-  '@ai-sdk/deepseek@3.0.105(zod@4.4.3)':
+  '@ai-sdk/deepseek@3.0.105(zod@4.6.7)':
     dependencies:
       '@ai-sdk/provider': 4.0.43
-      '@ai-sdk/provider-utils': 5.0.99(zod@4.4.3)
-      zod: 4.4.3
+      '@ai-sdk/provider-utils': 5.0.99(zod@4.6.7)
+      zod: 4.6.7
 
   '@ai-sdk/gateway@4.0.183(zod@4.4.3)':
     dependencies:
@@ -10165,41 +10165,48 @@ snapshots:
       '@vercel/oidc': 6.0.4
       zod: 4.4.3
 
-  '@ai-sdk/google-vertex@5.0.174(supports-color@8.1.1)(zod@4.4.3)':
+  '@ai-sdk/gateway@4.0.183(zod@4.6.7)':
     dependencies:
-      '@ai-sdk/anthropic': 4.0.129(zod@4.4.3)
-      '@ai-sdk/google': 4.0.150(zod@4.4.3)
-      '@ai-sdk/openai-compatible': 3.0.112(zod@4.4.3)
       '@ai-sdk/provider': 4.0.43
-      '@ai-sdk/provider-utils': 5.0.99(zod@4.4.3)
+      '@ai-sdk/provider-utils': 5.0.99(zod@4.6.7)
+      '@vercel/oidc': 6.0.4
+      zod: 4.6.7
+
+  '@ai-sdk/google-vertex@5.0.174(supports-color@8.1.1)(zod@4.6.7)':
+    dependencies:
+      '@ai-sdk/anthropic': 4.0.129(zod@4.6.7)
+      '@ai-sdk/google': 4.0.150(zod@4.6.7)
+      '@ai-sdk/openai-compatible': 3.0.112(zod@4.6.7)
+      '@ai-sdk/provider': 4.0.43
+      '@ai-sdk/provider-utils': 5.0.99(zod@4.6.7)
       google-auth-library: 11.4.1(supports-color@8.1.1)
-      zod: 4.4.3
+      zod: 4.6.7
     transitivePeerDependencies:
       - supports-color
 
-  '@ai-sdk/google@4.0.150(zod@4.4.3)':
+  '@ai-sdk/google@4.0.150(zod@4.6.7)':
     dependencies:
       '@ai-sdk/provider': 4.0.43
-      '@ai-sdk/provider-utils': 5.0.99(zod@4.4.3)
-      zod: 4.4.3
+      '@ai-sdk/provider-utils': 5.0.99(zod@4.6.7)
+      zod: 4.6.7
 
-  '@ai-sdk/groq@4.0.102(zod@4.4.3)':
+  '@ai-sdk/groq@4.0.102(zod@4.6.7)':
     dependencies:
       '@ai-sdk/provider': 4.0.43
-      '@ai-sdk/provider-utils': 5.0.99(zod@4.4.3)
-      zod: 4.4.3
+      '@ai-sdk/provider-utils': 5.0.99(zod@4.6.7)
+      zod: 4.6.7
 
-  '@ai-sdk/mistral@4.0.107(zod@4.4.3)':
+  '@ai-sdk/mistral@4.0.107(zod@4.6.7)':
     dependencies:
       '@ai-sdk/provider': 4.0.43
-      '@ai-sdk/provider-utils': 5.0.99(zod@4.4.3)
-      zod: 4.4.3
+      '@ai-sdk/provider-utils': 5.0.99(zod@4.6.7)
+      zod: 4.6.7
 
-  '@ai-sdk/openai-compatible@3.0.112(zod@4.4.3)':
+  '@ai-sdk/openai-compatible@3.0.112(zod@4.6.7)':
     dependencies:
       '@ai-sdk/provider': 4.0.43
-      '@ai-sdk/provider-utils': 5.0.99(zod@4.4.3)
-      zod: 4.4.3
+      '@ai-sdk/provider-utils': 5.0.99(zod@4.6.7)
+      zod: 4.6.7
 
   '@ai-sdk/openai@4.0.145(zod@4.4.3)':
     dependencies:
@@ -10207,11 +10214,17 @@ snapshots:
       '@ai-sdk/provider-utils': 5.0.99(zod@4.4.3)
       zod: 4.4.3
 
-  '@ai-sdk/perplexity@5.0.55(zod@4.4.3)':
+  '@ai-sdk/openai@4.0.145(zod@4.6.7)':
     dependencies:
       '@ai-sdk/provider': 4.0.43
-      '@ai-sdk/provider-utils': 5.0.99(zod@4.4.3)
-      zod: 4.4.3
+      '@ai-sdk/provider-utils': 5.0.99(zod@4.6.7)
+      zod: 4.6.7
+
+  '@ai-sdk/perplexity@5.0.55(zod@4.6.7)':
+    dependencies:
+      '@ai-sdk/provider': 4.0.43
+      '@ai-sdk/provider-utils': 5.0.99(zod@4.6.7)
+      zod: 4.6.7
 
   '@ai-sdk/provider-utils@5.0.99(zod@4.4.3)':
     dependencies:
@@ -10221,22 +10234,30 @@ snapshots:
       eventsource-parser: 3.1.2
       zod: 4.4.3
 
+  '@ai-sdk/provider-utils@5.0.99(zod@4.6.7)':
+    dependencies:
+      '@ai-sdk/provider': 4.0.43
+      '@standard-schema/spec': 1.1.0
+      '@workflow/serde': 4.1.0
+      eventsource-parser: 3.1.2
+      zod: 4.6.7
+
   '@ai-sdk/provider@4.0.43':
     dependencies:
       json-schema: 0.4.0
 
-  '@ai-sdk/togetherai@3.0.115(zod@4.4.3)':
+  '@ai-sdk/togetherai@3.0.115(zod@4.6.7)':
     dependencies:
-      '@ai-sdk/openai-compatible': 3.0.112(zod@4.4.3)
+      '@ai-sdk/openai-compatible': 3.0.112(zod@4.6.7)
       '@ai-sdk/provider': 4.0.43
-      '@ai-sdk/provider-utils': 5.0.99(zod@4.4.3)
-      zod: 4.4.3
+      '@ai-sdk/provider-utils': 5.0.99(zod@4.6.7)
+      zod: 4.6.7
 
-  '@ai-sdk/xai@5.0.70(zod@4.4.3)':
+  '@ai-sdk/xai@5.0.70(zod@4.6.7)':
     dependencies:
       '@ai-sdk/provider': 4.0.43
-      '@ai-sdk/provider-utils': 5.0.99(zod@4.4.3)
-      zod: 4.4.3
+      '@ai-sdk/provider-utils': 5.0.99(zod@4.6.7)
+      zod: 4.6.7
 
   '@alloc/quick-lru@5.2.0': {}
 
@@ -10272,7 +10293,7 @@ snapshots:
       react-dom: 18.2.0(react@19.1.0)
       react-textarea-autosize: 8.5.9(@types/react@19.1.17)(react@19.1.0)
       safe-content-frame: 0.0.28
-      zod: 4.4.3
+      zod: 4.6.7
       zustand: 5.0.15(@types/react@19.1.17)(immer@10.1.1)(react@19.1.0)(use-sync-external-store@1.2.2(react@19.1.0))
     optionalDependencies:
       '@types/react': 19.1.17
@@ -12810,30 +12831,30 @@ snapshots:
       - bufferutil
       - utf-8-validate
 
-  '@memeloop/ai-sdk@0.1.0(memeloop@0.10.0)(supports-color@8.1.1)':
+  '@memeloop/ai-sdk@0.1.1(memeloop@0.10.1)(supports-color@8.1.1)':
     dependencies:
-      '@ai-sdk/anthropic': 4.0.129(zod@4.4.3)
-      '@ai-sdk/azure': 4.0.153(zod@4.4.3)
-      '@ai-sdk/cohere': 4.0.104(zod@4.4.3)
-      '@ai-sdk/deepseek': 3.0.105(zod@4.4.3)
-      '@ai-sdk/google': 4.0.150(zod@4.4.3)
-      '@ai-sdk/google-vertex': 5.0.174(supports-color@8.1.1)(zod@4.4.3)
-      '@ai-sdk/groq': 4.0.102(zod@4.4.3)
-      '@ai-sdk/mistral': 4.0.107(zod@4.4.3)
-      '@ai-sdk/openai': 4.0.145(zod@4.4.3)
-      '@ai-sdk/openai-compatible': 3.0.112(zod@4.4.3)
-      '@ai-sdk/perplexity': 5.0.55(zod@4.4.3)
-      '@ai-sdk/togetherai': 3.0.115(zod@4.4.3)
-      '@ai-sdk/xai': 5.0.70(zod@4.4.3)
-      ai: 7.1.23(zod@4.4.3)
-      memeloop: 0.10.0
-      ollama-ai-provider-v2: 4.1.0(ai@7.1.23(zod@4.4.3))(zod@4.4.3)
-      zod: 4.4.3
+      '@ai-sdk/anthropic': 4.0.129(zod@4.6.7)
+      '@ai-sdk/azure': 4.0.153(zod@4.6.7)
+      '@ai-sdk/cohere': 4.0.104(zod@4.6.7)
+      '@ai-sdk/deepseek': 3.0.105(zod@4.6.7)
+      '@ai-sdk/google': 4.0.150(zod@4.6.7)
+      '@ai-sdk/google-vertex': 5.0.174(supports-color@8.1.1)(zod@4.6.7)
+      '@ai-sdk/groq': 4.0.102(zod@4.6.7)
+      '@ai-sdk/mistral': 4.0.107(zod@4.6.7)
+      '@ai-sdk/openai': 4.0.145(zod@4.6.7)
+      '@ai-sdk/openai-compatible': 3.0.112(zod@4.6.7)
+      '@ai-sdk/perplexity': 5.0.55(zod@4.6.7)
+      '@ai-sdk/togetherai': 3.0.115(zod@4.6.7)
+      '@ai-sdk/xai': 5.0.70(zod@4.6.7)
+      ai: 7.1.23(zod@4.6.7)
+      memeloop: 0.10.1
+      ollama-ai-provider-v2: 4.1.0(ai@7.1.23(zod@4.4.3))(zod@4.6.7)
+      zod: 4.6.7
     transitivePeerDependencies:
       - livekit-client
       - supports-color
 
-  '@memeloop/libp2p@0.6.3(memeloop@0.10.0)':
+  '@memeloop/libp2p@0.6.4(memeloop@0.10.1)':
     dependencies:
       '@chainsafe/libp2p-noise': 17.0.0
       '@chainsafe/libp2p-yamux': 8.0.1
@@ -12853,13 +12874,13 @@ snapshots:
       '@multiformats/multiaddr-matcher': 3.0.2
       '@noble/hashes': 2.4.0
       libp2p: 3.3.11
-      memeloop: 0.10.0
+      memeloop: 0.10.1
       uint8arrays: 6.1.1
     transitivePeerDependencies:
       - bufferutil
       - utf-8-validate
 
-  '@memeloop/react-ui@0.7.2(e4d4ed981d1cbec7777c4504c22526bb)':
+  '@memeloop/react-ui@0.7.3(95768d6761e54eabcc8f987464986bc8)':
     dependencies:
       '@assistant-ui/react': 0.15.17(@types/react@19.1.17)(immer@10.1.1)(react-dom@18.2.0(react@19.1.0))(react@19.1.0)(use-sync-external-store@1.2.2(react@19.1.0))
       '@emotion/react': 11.14.0(@types/react@19.1.17)(react@19.1.0)(supports-color@8.1.1)
@@ -12867,7 +12888,7 @@ snapshots:
       '@mui/icons-material': 9.4.0(@mui/material@9.4.0(@emotion/react@11.14.0(@types/react@19.1.17)(react@19.1.0)(supports-color@8.1.1))(@emotion/styled@11.14.1(@emotion/react@11.14.0(@types/react@19.1.17)(react@19.1.0)(supports-color@8.1.1))(@types/react@19.1.17)(react@19.1.0)(supports-color@8.1.1))(@types/react@19.1.17)(react-dom@18.2.0(react@19.1.0))(react@19.1.0))(@types/react@19.1.17)(react@19.1.0)
       '@mui/material': 9.4.0(@emotion/react@11.14.0(@types/react@19.1.17)(react@19.1.0)(supports-color@8.1.1))(@emotion/styled@11.14.1(@emotion/react@11.14.0(@types/react@19.1.17)(react@19.1.0)(supports-color@8.1.1))(@types/react@19.1.17)(react@19.1.0)(supports-color@8.1.1))(@types/react@19.1.17)(react-dom@18.2.0(react@19.1.0))(react@19.1.0)
       markdown-to-jsx: 9.8.2(react-native@0.81.5(@babel/core@7.26.8(supports-color@8.1.1))(@types/react@19.1.17)(react@19.1.0)(supports-color@8.1.1))(react@19.1.0)
-      memeloop: 0.10.0
+      memeloop: 0.10.1
       morphdom: 2.7.7
       react: 19.1.0
     optionalDependencies:
@@ -14642,6 +14663,13 @@ snapshots:
       '@ai-sdk/provider': 4.0.43
       '@ai-sdk/provider-utils': 5.0.99(zod@4.4.3)
       zod: 4.4.3
+
+  ai@7.1.23(zod@4.6.7):
+    dependencies:
+      '@ai-sdk/gateway': 4.0.183(zod@4.6.7)
+      '@ai-sdk/provider': 4.0.43
+      '@ai-sdk/provider-utils': 5.0.99(zod@4.6.7)
+      zod: 4.6.7
 
   ajv@6.12.6:
     dependencies:
@@ -18571,7 +18599,7 @@ snapshots:
 
   mdn-data@2.0.14: {}
 
-  memeloop@0.10.0:
+  memeloop@0.10.1:
     dependencies:
       '@types/json-schema': 7.0.15
       acorn: 8.17.0
@@ -18580,7 +18608,7 @@ snapshots:
       json5: 2.2.3
       semver: 7.8.5
       unicode-segmenter: 0.17.3
-      zod: 4.4.3
+      zod: 4.6.7
 
   memize@2.1.1: {}
 
@@ -19036,12 +19064,12 @@ snapshots:
 
   ohash@2.0.11: {}
 
-  ollama-ai-provider-v2@4.1.0(ai@7.1.23(zod@4.4.3))(zod@4.4.3):
+  ollama-ai-provider-v2@4.1.0(ai@7.1.23(zod@4.4.3))(zod@4.6.7):
     dependencies:
       '@ai-sdk/provider': 4.0.43
-      '@ai-sdk/provider-utils': 5.0.99(zod@4.4.3)
+      '@ai-sdk/provider-utils': 5.0.99(zod@4.6.7)
       ai: 7.1.23(zod@4.4.3)
-      zod: 4.4.3
+      zod: 4.6.7
 
   on-finished@2.3.0:
     dependencies:
