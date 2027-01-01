@@ -522,8 +522,8 @@ function AgentChatSessionView({
   const remoteTools = useRemoteTurnTools(baseAdapter.messages, localPeerId, remoteClient, loadMessageDetail);
   const renderReply = useCallback((message: ConversationMessageListProjection, streaming: boolean) => (
     <>
-      {renderAssistantText(message, streaming)}
       {!streaming && remoteTools.disclosure(message)}
+      {renderAssistantText(message, streaming)}
     </>
   ), [renderAssistantText, remoteTools.disclosure]);
   const adapter = useMemo(() => ({

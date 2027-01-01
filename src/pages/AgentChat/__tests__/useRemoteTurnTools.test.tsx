@@ -102,10 +102,10 @@ it('loads the original peer only on press, pages scoped tool rows before the one
   expect(remoteClient).toHaveBeenCalledWith('server');
   expect(getTurnDetail).toHaveBeenCalledTimes(1);
   expect(getTurnDetail.mock.calls[0][0]).toEqual({ conversationId: 'chat', turnId: 'turn', direction: 'forward', limit: 50 });
-  expect(tools.messages).toEqual([answer, call]);
+  expect(tools.messages).toEqual([call, answer]);
   await press('More');
   expect(getTurnDetail.mock.calls[1][0]).toMatchObject({ conversationId: 'chat', turnId: 'turn', cursor: 'peer-cursor' });
-  expect(tools.messages).toEqual([answer, call, result]);
+  expect(tools.messages).toEqual([call, result, answer]);
   expect(button('More')).toBeUndefined();
   const request = { limit: 50, maxBytes: 256 * 1024, signal: new AbortController().signal } as const;
   await tools.detail(result, request);
@@ -123,10 +123,10 @@ it('keeps the first page on failure and retries only the failed cursor', async (
   await show([answer]);
   await press('Show');
   await press('More');
-  expect(tools.messages).toEqual([answer, call]);
+  expect(tools.messages).toEqual([call, answer]);
   await press('Retry');
   expect(getTurnDetail.mock.calls.map(([request]) => request.cursor)).toEqual([undefined, 'next', 'next']);
-  expect(tools.messages).toEqual([answer, call, result]);
+  expect(tools.messages).toEqual([call, result, answer]);
   expect(button('Retry')).toBeUndefined();
 });
 

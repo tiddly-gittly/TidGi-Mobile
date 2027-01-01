@@ -72,8 +72,9 @@ export function useRemoteTurnTools(
   const expanded = useMemo(() => {
     if (!visible?.rows.length) return messages;
     const existing = new Set(messages.map(row => row.messageId));
-    // Put this on-demand disclosure next to its button, even after a very long reply.
-    return messages.flatMap(row => row.messageId === visible.anchor.messageId ? [row, ...visible.rows.filter(item => !existing.has(item.messageId))] : [row]);
+    // Work disclosure treats text before the last tool as intermediate output.
+    // Keep the final reply and its disclosure button outside the collapsed group.
+    return messages.flatMap(row => row.messageId === visible.anchor.messageId ? [...visible.rows.filter(item => !existing.has(item.messageId)), row] : [row]);
   }, [messages, visible]);
   const detail = useMemo<MemeLoopMessageDetailLoader>(() => {
     if (!visible?.rows.length) return localDetail;
