@@ -1089,6 +1089,13 @@
     }
   },
   "AgentChat": {
+    "RemoteTools": {
+      "Show": "查看远端工具调用",
+      "More": "加载更多工具调用",
+      "Hide": "收起远端工具调用",
+      "Empty": "本轮没有工具调用 · 收起",
+      "Retry": "重新加载工具调用"
+    },
     "Trash": "回收站",
     "MoveToTrash": "移到回收站",
     "Restore": "恢复会话",

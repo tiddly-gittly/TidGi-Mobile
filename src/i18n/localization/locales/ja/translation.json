@@ -997,6 +997,13 @@
     }
   },
   "AgentChat": {
+    "RemoteTools": {
+      "Show": "リモートのツール呼び出しを表示",
+      "More": "さらに読み込む",
+      "Hide": "ツール呼び出しを閉じる",
+      "Empty": "ツール呼び出しなし · 閉じる",
+      "Retry": "再読み込み"
+    },
     "Trash": "ゴミ箱",
     "MoveToTrash": "ゴミ箱に移動",
     "Restore": "復元",

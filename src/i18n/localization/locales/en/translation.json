@@ -1111,6 +1111,13 @@
     }
   },
   "AgentChat": {
+    "RemoteTools": {
+      "Show": "Show remote tool calls",
+      "More": "Load more calls",
+      "Hide": "Hide remote tool calls",
+      "Empty": "No tool calls · Close",
+      "Retry": "Retry loading calls"
+    },
     "Trash": "Trash",
     "MoveToTrash": "Move to trash",
     "Restore": "Restore",

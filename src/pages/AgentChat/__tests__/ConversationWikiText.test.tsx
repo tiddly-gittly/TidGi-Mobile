@@ -54,17 +54,23 @@ beforeEach(() => {
   jest.clearAllMocks();
 });
 afterEach(async () => {
-  await act(() => { view.unmount(); });
+  await act(() => {
+    view.unmount();
+  });
 });
 
 it('decodes the original fragment once and opens the rendering Wiki, not the execution node or browser', async () => {
   mockMeta.mockResolvedValueOnce({ wiki: { nodeId: 'desktop', workspaceId: 'mwc' } });
-  await act(() => { view = create(<Chat id='synced' />); });
+  await act(() => {
+    view = create(<Chat id='synced' />);
+  });
   tap('#MWC%2F%E7%AC%94%E8%AE%B0%20%252F%23A+B');
   tap('#');
   tap('#bad%2');
   expect(mockOpen.mock.calls).toEqual([[{
-    peerId: 'desktop', workspaceId: 'mwc', navigation: { title: 'MWC/笔记 %2F#A+B' },
+    peerId: 'desktop',
+    workspaceId: 'mwc',
+    navigation: { title: 'MWC/笔记 %2F#A+B' },
   }]]);
   expect(mockExternal).not.toHaveBeenCalled();
   press()({}, 'https://example.org/#MWC', { href: 'https://example.org/#MWC' }, '_blank');
@@ -74,14 +80,22 @@ it('decodes the original fragment once and opens the rendering Wiki, not the exe
 it('uses the execution default for legacy chats and drops stale taps and late bindings across switches', async () => {
   const late = Promise.withResolvers<unknown>();
   mockMeta.mockResolvedValueOnce({}).mockReturnValueOnce(late.promise).mockResolvedValueOnce({ wiki: { nodeId: 'phone', workspaceId: 'local' } });
-  await act(() => { view = create(<Chat id='legacy' />); });
+  await act(() => {
+    view = create(<Chat id='legacy' />);
+  });
   const old = press();
   tap('#MWC%2F1');
-  await act(() => { view.update(<Chat id='slow' />); });
+  await act(() => {
+    view.update(<Chat id='slow' />);
+  });
   tap('#wrong');
   tap('#wrong', old);
-  await act(() => { view.update(<Chat id='current' />); });
-  await act(() => { late.resolve({ wiki: { nodeId: 'wrong', workspaceId: 'wrong' } }); });
+  await act(() => {
+    view.update(<Chat id='current' />);
+  });
+  await act(() => {
+    late.resolve({ wiki: { nodeId: 'wrong', workspaceId: 'wrong' } });
+  });
   tap('#MWC%2F2');
   expect(mockOpen.mock.calls).toEqual([
     [{ peerId: 'execution-node', workspaceId: 'default', navigation: { title: 'MWC/1' } }],

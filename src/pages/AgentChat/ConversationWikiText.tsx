@@ -26,7 +26,9 @@ export function WikiTextProvider({ children, renderWiki, onOpen }: {
   const active = useRef(renderWiki);
   useLayoutEffect(() => {
     active.current = renderWiki;
-    return () => { active.current = undefined; };
+    return () => {
+      active.current = undefined;
+    };
   }, [renderWiki]);
   const renderersProps = useMemo(() => {
     const onPress: typeof externalPress = (event, url, attributes, target) => {
@@ -47,10 +49,13 @@ export function WikiTextProvider({ children, renderWiki, onOpen }: {
   return (
     <TRenderEngineProvider baseStyle={baseStyle} tagsStyles={tagsStyles}>
       <RenderHTMLConfigProvider defaultTextProps={textProps} renderersProps={renderersProps}>
-        <View style={{ flex: 1 }} onLayout={event => {
-          const next = event.nativeEvent.layout.width;
-          if (next > 0) setPaneWidth(next);
-        }}>
+        <View
+          style={{ flex: 1 }}
+          onLayout={event => {
+            const next = event.nativeEvent.layout.width;
+            if (next > 0) setPaneWidth(next);
+          }}
+        >
           <ChatPaneWidth.Provider value={paneWidth}>{children}</ChatPaneWidth.Provider>
         </View>
       </RenderHTMLConfigProvider>
