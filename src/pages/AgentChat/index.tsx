@@ -68,7 +68,10 @@ import { MobileConversationDirectoryController, mobileConversationDirectoryError
 import { ConversationHistoryDialog } from './ConversationHistoryDialog';
 import { ConversationModelPicker } from './ConversationModelPicker';
 import { defaultConversationModel } from './conversationModels';
+import { ConversationResourceDialog } from './ConversationResourceDialog';
 import { ConversationSettings } from './ConversationSettings';
+import { ConversationWikiLayout, type OpenWiki, ResourceMenu, type ResourceMode } from './ConversationWikiLayout';
+import { useConversationWikiText, WikiTextProvider } from './ConversationWikiText';
 import { ConversationWorkflowSelector } from './ConversationWorkflowSelector';
 import { resolveMobileAgentErrorPresentation } from './errorPresentation';
 import { getMobileExecutionRuntime } from './executionRuntime';
@@ -90,6 +93,7 @@ import { useWorkflowAvailability } from './useLocalGoalAvailability';
 import { useMobileExecutionSnapshot } from './useMobileExecutionSnapshot';
 import { useMobileParticipants } from './useMobileParticipants';
 import { useRemoteConversationSync } from './useRemoteConversationSync';
+import { useRemoteTurnTools } from './useRemoteTurnTools';
 import { useSessionResource } from './useSessionResource';
 
 const DEFAULT_AGENT_DEFINITION_ID = 'memeloop:general-assistant';
@@ -269,6 +273,14 @@ function AgentChatSessionView({
   const [agentPickerOpen, setAgentPickerOpen] = useState(false);
   const [modelPickerOpen, setModelPickerOpen] = useState(false);
   const [actionsOpen, setActionsOpen] = useState(false);
+  const [resourceMode, setResourceMode] = useState<ResourceMode>();
+  const [wiki, setWiki] = useState<OpenWiki>();
+  const closeWiki = useCallback(() => {
+    setWiki(undefined);
+  }, []);
+  const executionPeerId = activeExecutionTargetId.startsWith(REMOTE_EXECUTION_TARGET_PREFIX)
+    ? activeExecutionTargetId.slice(REMOTE_EXECUTION_TARGET_PREFIX.length)
+    : localPeerId;
   const [bindingOpen, setBindingOpen] = useState(false);
   const [settings, setSettings] = useState<{ mode: 'prompt' | 'parameters' | 'conversation'; draft?: string }>();
   const [openingMain, setOpeningMain] = useState(false);
@@ -290,6 +302,7 @@ function AgentChatSessionView({
     settingsClient ? activeExecutionTargetId.slice(REMOTE_EXECUTION_TARGET_PREFIX.length) : undefined,
     snapshot.agent?.agentDefId,
   );
+  const { refresh, renderAssistantText, previewWikiId, renderWiki } = useConversationWikiText(conversationId, localPeerId, executionPeerId, remoteSession.recovery);
   const workflow = useWorkflowAvailability({
     conversationId,
     definitionId: snapshot.agent?.agentDefId,
@@ -506,8 +519,17 @@ function AgentChatSessionView({
     ready: Boolean(snapshot.agent) && !snapshot.loading,
     onConversationChange,
   });
+  const remoteTools = useRemoteTurnTools(baseAdapter.messages, localPeerId, remoteClient, loadMessageDetail);
+  const renderReply = useCallback((message: ConversationMessageListProjection, streaming: boolean) => (
+    <>
+      {!streaming && remoteTools.disclosure(message)}
+      {renderAssistantText(message, streaming)}
+    </>
+  ), [renderAssistantText, remoteTools.disclosure]);
   const adapter = useMemo(() => ({
     ...baseAdapter,
+    messages: remoteTools.messages,
+    loadMessageDetail: remoteTools.detail,
     participants,
     composerDraft,
     isRunning: baseAdapter.isRunning || ['queued', 'running', 'cancelling'].includes(executionSnapshot.status),
@@ -541,6 +563,8 @@ function AgentChatSessionView({
     composerDraft,
     participantError,
     baseAdapter,
+    remoteTools.messages,
+    remoteTools.detail,
     editing,
     conversationId,
     executionAdapter,
@@ -706,158 +730,189 @@ function AgentChatSessionView({
           setBindingOpen(false);
         }}
       />
-      <NativeAgentChatView
-        adapter={adapter}
-        renderComposerSelectors={({ disabled }) =>
-          isFocused && activeExecutionTargetId === LOCAL_EXECUTION_TARGET_ID && snapshot.agent?.agentDefId
-            ? (
-              <ConversationWorkflowSelector
-                key={conversationId}
-                conversationId={conversationId}
-                definitionId={snapshot.agent.agentDefId}
-                localPeerId={localPeerId}
-                disabled={disabled}
-                switchWorkflow={switchWorkflow}
-              />
-            )
-            : null}
-        headerActions={({ draftText }) => (
-          <Menu
-            visible={actionsOpen}
-            onDismiss={() => {
-              setActionsOpen(false);
-            }}
-            anchor={
-              <IconButton
-                icon='dots-vertical'
-                accessibilityLabel={t('AgentChat.ConversationActions')}
-                onPress={() => {
-                  setActionsOpen(true);
-                }}
-              />
-            }
-          >
-            <Menu.Item
-              leadingIcon='cog-outline'
-              title={t('AgentChat.ConversationSettings')}
-              onPress={() => {
-                setActionsOpen(false);
-                setSettings({ mode: 'conversation' });
-              }}
-            />
-            <Menu.Item
-              leadingIcon='link-variant'
-              title={t('ConversationEntry.Title')}
-              onPress={() => {
-                setActionsOpen(false);
-                setBindingOpen(true);
-              }}
-            />
-            {settingsClient && (
-              <Menu.Item
-                leadingIcon='robot-outline'
-                title={t('AgentChat.NewConversationWithAgent')}
-                onPress={() => {
-                  setActionsOpen(false);
-                  setAgentPickerOpen(true);
-                }}
-              />
-            )}
-            {settingsClient && (
-              <Menu.Item
-                leadingIcon='sync'
-                title={t('AgentChat.OpenMainConversation')}
-                disabled={openingMain}
-                onPress={() => {
-                  setActionsOpen(false);
-                  setOpeningMain(true);
-                  setMainConversationError(undefined);
-                  void (async () => {
-                    const { conversation } = await settingsClient.getMainConversation({});
-                    if (!conversation) throw new Error(t('AgentChat.NoMainConversation'));
-                    const peerId = activeExecutionTargetId.slice(REMOTE_EXECUTION_TARGET_PREFIX.length);
-                    await syncExecutionConversation(peerId, conversation.conversationId);
-                    await onConversationChange(conversation.conversationId);
-                  })().catch((error: unknown) => {
-                    setMainConversationError(safeAgentFailure(error));
-                  }).finally(() => {
-                    setOpeningMain(false);
-                  });
-                }}
-              />
-            )}
-            {goalAvailable && (
-              <Menu.Item
-                leadingIcon='flag-outline'
-                title={goalLabels.title}
-                disabled={!snapshot.agent}
-                onPress={() => {
-                  setActionsOpen(false);
-                  setGoalOpen(true);
-                }}
-              />
-            )}
-            <Menu.Item
-              leadingIcon='brain'
-              title={t('AgentChat.ChooseModel')}
-              onPress={() => {
-                setActionsOpen(false);
-                setModelPickerOpen(true);
-              }}
-            />
-            <Menu.Item
-              leadingIcon='tune-variant'
-              title={t('AgentChat.ModelParameters')}
-              onPress={() => {
-                setActionsOpen(false);
-                setSettings({ mode: 'parameters' });
-              }}
-            />
-            <Menu.Item
-              leadingIcon='text-box-search-outline'
-              title={t('AgentChat.Prompt')}
-              onPress={() => {
-                setActionsOpen(false);
-                setSettings({ mode: 'prompt', draft: draftText.trim() ? draftText : undefined });
-              }}
-            />
-            {taskClient && (
-              <Menu.Item
-                leadingIcon='clipboard-list-outline'
-                title={getBackgroundTaskLabels(i18n.language).title}
-                onPress={() => {
-                  setActionsOpen(false);
-                  setTasksOpen(true);
-                }}
-              />
-            )}
-            <Menu.Item
-              leadingIcon='calendar-clock'
-              title={t('ScheduledTask.Open')}
-              onPress={() => {
-                setActionsOpen(false);
-                navigationReference.navigate('AgentSchedule', { conversationId });
-              }}
-            />
-          </Menu>
-        )}
-        placeholder={t('AgentChat.Placeholder')}
-        emptyMessage={t('AgentChat.Empty')}
-        loadingMessage={t('AgentChat.Loading')}
-        labels={nativeLabels}
-        onCopyMessage={async (message: ConversationMessageListProjection) => {
-          const canonical = await mobileAgentStorage.getMessageById(message.conversationId, message.messageId);
-          if (!canonical) throw new Error('message_copy_source_not_found');
-          await setStringAsync(canonical.content);
+      {resourceMode && (
+        <ConversationResourceDialog
+          mode={resourceMode}
+          conversationId={conversationId}
+          devices={devices}
+          localPeerId={localPeerId}
+          executionPeerId={executionPeerId}
+          onDismiss={() => {
+            setResourceMode(undefined);
+          }}
+          onChanged={refresh}
+          onOpen={item => {
+            setWiki(item);
+            setResourceMode(undefined);
+          }}
+        />
+      )}
+      <ConversationWikiLayout
+        wiki={wiki}
+        previewWikiId={previewWikiId}
+        close={closeWiki}
+        choose={() => {
+          setResourceMode('open');
         }}
-        attachmentPolicy={{ allowedFileTypes: ['image/avif', 'image/gif', 'image/jpeg', 'image/png', 'image/webp'], maxFileBytes: MOBILE_COMPOSER_ATTACHMENT_MAX_BYTES }}
-        pickAttachment={pickMobileAttachment}
-        releaseAttachment={releaseMobilePickedAttachment}
-        timelineLabels={timelineLabels}
-        genericErrorPresentation={{ title: t('AgentChat.GenericErrorTitle'), message: t('AgentChat.GenericErrorMessage') }}
-        resolveErrorPresentation={resolveErrorPresentation}
-        onErrorAction={handleErrorAction}
-      />
+        localPeerId={localPeerId}
+      >
+        <WikiTextProvider renderWiki={renderWiki} onOpen={setWiki}>
+          <NativeAgentChatView
+            adapter={adapter}
+            renderAssistantText={renderReply}
+            renderAttachmentAction={action => <ResourceMenu {...action} onSelect={setResourceMode} />}
+            renderComposerSelectors={({ disabled }) =>
+              isFocused && activeExecutionTargetId === LOCAL_EXECUTION_TARGET_ID && snapshot.agent?.agentDefId
+                ? (
+                  <ConversationWorkflowSelector
+                    key={conversationId}
+                    conversationId={conversationId}
+                    definitionId={snapshot.agent.agentDefId}
+                    localPeerId={localPeerId}
+                    disabled={disabled}
+                    switchWorkflow={switchWorkflow}
+                  />
+                )
+                : null}
+            headerActions={({ draftText }) => (
+              <Menu
+                visible={actionsOpen}
+                onDismiss={() => {
+                  setActionsOpen(false);
+                }}
+                anchor={
+                  <IconButton
+                    icon='dots-vertical'
+                    accessibilityLabel={t('AgentChat.ConversationActions')}
+                    onPress={() => {
+                      setActionsOpen(true);
+                    }}
+                  />
+                }
+              >
+                <Menu.Item
+                  leadingIcon='cog-outline'
+                  title={t('AgentChat.ConversationSettings')}
+                  onPress={() => {
+                    setActionsOpen(false);
+                    setSettings({ mode: 'conversation' });
+                  }}
+                />
+                <Menu.Item
+                  leadingIcon='link-variant'
+                  title={t('ConversationEntry.Title')}
+                  onPress={() => {
+                    setActionsOpen(false);
+                    setBindingOpen(true);
+                  }}
+                />
+                {settingsClient && (
+                  <Menu.Item
+                    leadingIcon='robot-outline'
+                    title={t('AgentChat.NewConversationWithAgent')}
+                    onPress={() => {
+                      setActionsOpen(false);
+                      setAgentPickerOpen(true);
+                    }}
+                  />
+                )}
+                {settingsClient && (
+                  <Menu.Item
+                    leadingIcon='sync'
+                    title={t('AgentChat.OpenMainConversation')}
+                    disabled={openingMain}
+                    onPress={() => {
+                      setActionsOpen(false);
+                      setOpeningMain(true);
+                      setMainConversationError(undefined);
+                      void (async () => {
+                        const { conversation } = await settingsClient.getMainConversation({});
+                        if (!conversation) throw new Error(t('AgentChat.NoMainConversation'));
+                        const peerId = activeExecutionTargetId.slice(REMOTE_EXECUTION_TARGET_PREFIX.length);
+                        await syncExecutionConversation(peerId, conversation.conversationId);
+                        await onConversationChange(conversation.conversationId);
+                      })().catch((error: unknown) => {
+                        setMainConversationError(safeAgentFailure(error));
+                      }).finally(() => {
+                        setOpeningMain(false);
+                      });
+                    }}
+                  />
+                )}
+                {goalAvailable && (
+                  <Menu.Item
+                    leadingIcon='flag-outline'
+                    title={goalLabels.title}
+                    disabled={!snapshot.agent}
+                    onPress={() => {
+                      setActionsOpen(false);
+                      setGoalOpen(true);
+                    }}
+                  />
+                )}
+                <Menu.Item
+                  leadingIcon='brain'
+                  title={t('AgentChat.ChooseModel')}
+                  onPress={() => {
+                    setActionsOpen(false);
+                    setModelPickerOpen(true);
+                  }}
+                />
+                <Menu.Item
+                  leadingIcon='tune-variant'
+                  title={t('AgentChat.ModelParameters')}
+                  onPress={() => {
+                    setActionsOpen(false);
+                    setSettings({ mode: 'parameters' });
+                  }}
+                />
+                <Menu.Item
+                  leadingIcon='text-box-search-outline'
+                  title={t('AgentChat.Prompt')}
+                  onPress={() => {
+                    setActionsOpen(false);
+                    setSettings({ mode: 'prompt', draft: draftText.trim() ? draftText : undefined });
+                  }}
+                />
+                {taskClient && (
+                  <Menu.Item
+                    leadingIcon='clipboard-list-outline'
+                    title={getBackgroundTaskLabels(i18n.language).title}
+                    onPress={() => {
+                      setActionsOpen(false);
+                      setTasksOpen(true);
+                    }}
+                  />
+                )}
+                <Menu.Item
+                  leadingIcon='calendar-clock'
+                  title={t('ScheduledTask.Open')}
+                  onPress={() => {
+                    setActionsOpen(false);
+                    navigationReference.navigate('AgentSchedule', { conversationId });
+                  }}
+                />
+              </Menu>
+            )}
+            placeholder={t('AgentChat.Placeholder')}
+            emptyMessage={t('AgentChat.Empty')}
+            loadingMessage={t('AgentChat.Loading')}
+            labels={nativeLabels}
+            onCopyMessage={async (message: ConversationMessageListProjection) => {
+              const canonical = await mobileAgentStorage.getMessageById(message.conversationId, message.messageId);
+              if (!canonical) throw new Error('message_copy_source_not_found');
+              await setStringAsync(canonical.content);
+            }}
+            attachmentPolicy={{ allowedFileTypes: ['image/avif', 'image/gif', 'image/jpeg', 'image/png', 'image/webp'], maxFileBytes: MOBILE_COMPOSER_ATTACHMENT_MAX_BYTES }}
+            pickAttachment={pickMobileAttachment}
+            releaseAttachment={releaseMobilePickedAttachment}
+            timelineLabels={timelineLabels}
+            genericErrorPresentation={{ title: t('AgentChat.GenericErrorTitle'), message: t('AgentChat.GenericErrorMessage') }}
+            resolveErrorPresentation={resolveErrorPresentation}
+            onErrorAction={handleErrorAction}
+          />
+        </WikiTextProvider>
+      </ConversationWikiLayout>
     </>
   );
 }
@@ -926,6 +981,7 @@ export const AgentChat: FC<StackScreenProps<RootStackParameterList, 'AgentChat'>
           : await selectConversationEntry({
             requestedConversationId,
             defaultConversationId: useConfigStore.getState().defaultConversationId,
+            recentConversationId: directoryController.getSnapshot().items[0]?.conversationId,
             exists: async id => {
               const meta = await mobileAgentStorage.getConversationMeta(id);
               return !!meta && (meta.lifecycle?.state ?? 'active') === 'active';

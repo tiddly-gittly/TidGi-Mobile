@@ -213,6 +213,21 @@ describe('outbound local and Cloud authorization parity', () => {
       definitionScope: { mode: 'none' },
     });
   });
+  it('routes Wiki web RPC only to locally paired peers, with no cloud grant', async () => {
+    await configureCloud();
+    mockTrusted.set('cloud-peer', trusted('cloud-peer', 'cloud-account'));
+    mockTrusted.set('desktop', trusted('desktop', 'local-pairing'));
+    const method = 'memeloop.wiki.request';
+    const request = { workspaceId: 'wiki', method: 'GET', path: '/status' };
+    const signal = new AbortController().signal;
+    await expect(service.sendRpc('cloud-peer', method, request)).rejects.toThrow('device_not_trusted');
+    await expect(service.sendRpc('desktop', method, { ...request, path: '//other' })).rejects.toThrow('invalid_wiki_request');
+    expect(mockRpc).not.toHaveBeenCalled();
+    await service.sendRpc('desktop', method, request, { signal });
+    expect(mockRpc).toHaveBeenCalledWith('desktop', method, request, { signal });
+    expect(mockCreateGrant).not.toHaveBeenCalled();
+  });
+
   it('requires a local pairing before a Wiki Git read, without requesting an account grant', async () => {
     await configureCloud();
     mockTrusted.set('cloud-peer', trusted('cloud-peer', 'cloud-account'));

@@ -1,4 +1,37 @@
 {
+  "AgentResources": {
+    "LoadFailed": "Could not load resources. Check the connection and permissions.",
+    "Retry": "Retry",
+    "NoWikis": "No wikis on this device.",
+    "ChooseFolder": "Choose folder",
+    "UseFolder": "Use this folder",
+    "ParentFolder": "Parent folder",
+    "MoreFolders": "Load more folders",
+    "ThisPhone": "This phone",
+    "OpenWiki": "Open wiki",
+    "AttachWiki": "Attach wiki",
+    "AttachFolder": "Attach folder",
+    "SetDefault": "Set as default",
+    "SaveFailed": "Could not save the change. Check the current resources and try again.",
+    "Default": "Conversation default",
+    "ClearDefault": "Follow execution device",
+    "Attached": "Attached to this conversation",
+    "Remove": "Remove",
+    "Device": "Device",
+    "Unavailable": "{{device}} is unavailable.",
+    "Attach": "Attach to conversation",
+    "Cancel": "Cancel"
+  },
+  "AgentWiki": {
+    "ChooseExisting": "Please select an existing local wiki.",
+    "More": "Attach or open a wiki",
+    "Open": "Open wiki",
+    "Attach": "Attach wiki",
+    "Folder": "Attach folder",
+    "Resize": "Resize split view",
+    "Back": "Back to chat",
+    "Default": "Default wiki"
+  },
   "WorkspaceDirectory": {
     "ImportFromComputer": "Import from computer",
     "ScanAlternative": "Or scan a QR code",
@@ -1078,6 +1111,13 @@
     }
   },
   "AgentChat": {
+    "RemoteTools": {
+      "Show": "Show remote tool calls",
+      "More": "Load more calls",
+      "Hide": "Hide remote tool calls",
+      "Empty": "No tool calls · Close",
+      "Retry": "Retry loading calls"
+    },
     "Trash": "Trash",
     "MoveToTrash": "Move to trash",
     "Restore": "Restore",
@@ -1302,10 +1342,10 @@
   "ConversationEntry": {
     "Title": "Add conversation shortcuts",
     "DefaultConversation": "Default conversation on this device",
-    "DefaultDescription": "Choose the conversation opened from Chat on this device. With no default, each visit starts a new conversation.",
-    "CreateNewEveryTime": "Start a new conversation each time",
+    "DefaultDescription": "Choose which conversation opens when you tap Chat on this device. If no default is set or it’s unavailable, Chat opens the most recent conversation. A new one starts only when the list is empty.",
+    "OpenMostRecent": "Open the most recent conversation",
     "ChooseConversation": "Choose a conversation",
-    "RestoreNewEveryTime": "Start a new conversation each time",
+    "RestoreMostRecent": "Switch to the most recent conversation",
     "MissingConversation": "The selected conversation is no longer available",
     "Error": "Could not update the conversation shortcut. Please try again.",
     "EmptyConversations": "No conversations yet"

@@ -1,6 +1,8 @@
 export async function selectConversationEntry(input: {
   requestedConversationId?: string;
   defaultConversationId?: string;
+  /** First item in the loaded active directory, or undefined when empty. */
+  recentConversationId: string | undefined;
   exists(id: string): Promise<boolean>;
   create(): Promise<string>;
 }): Promise<string> {
@@ -9,7 +11,7 @@ export async function selectConversationEntry(input: {
     return input.requestedConversationId;
   }
   if (input.defaultConversationId && await input.exists(input.defaultConversationId)) return input.defaultConversationId;
-  return input.create();
+  return input.recentConversationId ?? input.create();
 }
 
 export function conversationIdFromUrl(url: string): string | undefined {

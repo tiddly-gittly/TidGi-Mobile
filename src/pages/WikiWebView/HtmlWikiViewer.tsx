@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useRef } from 'react';
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef } from 'react';
 import { useTheme } from 'react-native-paper';
 import { WebView, WebViewMessageEvent } from 'react-native-webview';
 import { FAKE_USER_AGENT } from '../../constants/webview';
@@ -6,6 +6,7 @@ import { openConversationEntryUrl } from '../../services/ConversationEntryServic
 import { wikiConversationBindingChanges } from '../../services/ConversationEntryService/wikiBindingEvents';
 import { saveLocalHtmlWorkspace } from '../../services/HtmlWorkspaceService';
 import { IHtmlWorkspace } from '../../store/workspace';
+import { LocalWikiBridge } from './localWikiBridge';
 
 interface IHtmlWikiViewerProps {
   workspace: IHtmlWorkspace;
@@ -81,6 +82,10 @@ function installTidGiMobileHtmlSaver(): void {
 export function HtmlWikiViewer({ workspace }: IHtmlWikiViewerProps): React.JSX.Element {
   const theme = useTheme();
   const webViewReference = useRef<WebView | null>(null);
+  const bridge = useMemo(() => new LocalWikiBridge(workspace.id, script => {
+    webViewReference.current?.injectJavaScript(script);
+  }), [workspace.id, workspace.htmlFileLocation]);
+  useLayoutEffect(() => bridge.mount(), [bridge]);
   useEffect(() => {
     const subscription = wikiConversationBindingChanges.subscribe(change => {
       if (change.workspaceId !== workspace.id) return;
@@ -96,6 +101,7 @@ export function HtmlWikiViewer({ workspace }: IHtmlWikiViewerProps): React.JSX.E
   }, [workspace.id]);
   const injectedJavaScript = useMemo(() => `(${installTidGiMobileHtmlSaver.toString()})(); true;`, []);
   const onMessage = useCallback((event: WebViewMessageEvent) => {
+    if (bridge.onMessage(event.nativeEvent.data)) return;
     try {
       const message = JSON.parse(event.nativeEvent.data) as IHtmlWikiMessage;
       if (message.type === 'tidgi-html-save' && typeof message.html === 'string') {
@@ -104,7 +110,7 @@ export function HtmlWikiViewer({ workspace }: IHtmlWikiViewerProps): React.JSX.E
     } catch (error) {
       console.warn('[HtmlWikiViewer] Ignoring invalid WebView message', error);
     }
-  }, [workspace]);
+  }, [bridge, workspace]);
 
   return (
     <WebView
@@ -121,6 +127,7 @@ export function HtmlWikiViewer({ workspace }: IHtmlWikiViewerProps): React.JSX.E
       mixedContentMode='always'
       userAgent={FAKE_USER_AGENT}
       injectedJavaScriptBeforeContentLoaded={injectedJavaScript}
+      injectedJavaScript={bridge.initScript(workspace.htmlFileLocation)}
       onMessage={onMessage}
     />
   );

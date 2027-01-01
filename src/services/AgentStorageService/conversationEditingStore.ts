@@ -98,7 +98,15 @@ export class MobileConversationEditingStore {
         conversationId: input.targetConversationId,
         originNodeId,
         timestamp: Date.now(),
-        patch: { definitionId: meta?.definitionId ?? 'memeloop:general-assistant', title: meta?.title ?? '', executionPeerId: meta?.executionPeerId ?? originNodeId },
+        patch: {
+          definitionId: meta?.definitionId ?? 'memeloop:general-assistant',
+          title: meta?.title ?? '',
+          executionPeerId: meta?.executionPeerId ?? originNodeId,
+          ...(meta?.folder === undefined ? {} : { folder: meta.folder }),
+          ...(meta?.wiki === undefined ? {} : { wiki: meta.wiki }),
+          ...(meta?.resources === undefined ? {} : { resources: meta.resources }),
+          ...(meta?.disabledTools === undefined ? {} : { disabledTools: meta.disabledTools }),
+        },
       });
       async function* prefix(): AsyncGenerator<ChatMessage> {
         let cursor: ConversationMessageCursor | undefined;
