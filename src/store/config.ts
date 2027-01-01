@@ -9,6 +9,7 @@ import { expoFileSystemStorage } from '../utils/expoFileSystemStorage';
 export interface ConfigState {
   /** Local-device chat entry. Undefined creates a new conversation on entry. */
   defaultConversationId?: string;
+  agentSplitRatio?: number;
   autoDownloadAttachments: boolean;
   attachmentCacheLimitMiB: number;
   workflowSettings: Record<string, WorkflowSettings>;
@@ -37,6 +38,7 @@ export interface ConfigState {
 }
 const defaultConfig: ConfigState = {
   defaultConversationId: undefined,
+  agentSplitRatio: undefined,
   autoDownloadAttachments: false,
   attachmentCacheLimitMiB: DEFAULT_ATTACHMENT_CACHE_MIB,
   workflowSettings: {},

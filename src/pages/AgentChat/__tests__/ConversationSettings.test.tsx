@@ -178,7 +178,7 @@ it('requests only the remote conversation tool groups and saves a standalone opt
     createRequestId: () => 'rpc-id',
     sendRpc: (_peer, method, parameters) => {
       requests.push({ method, parameters });
-      return Promise.resolve({ groups: ['desktopSearch', 'conversation-set-identity'] });
+      return Promise.resolve({ groups: ['desktopSearch', 'conversation-update'] });
     },
   });
   (mobileAgentStorage.getConversationMeta as jest.Mock).mockResolvedValue({
@@ -197,7 +197,7 @@ it('requests only the remote conversation tool groups and saves a standalone opt
   expect(requests).toEqual([{ method: AGENT_DEVICE_RPC_METHODS.getConversationToolGroups, parameters: { conversationId: 'conversation' } }]);
   expect(getLoopService).not.toHaveBeenCalled();
   const boxes = view.root.findAllByType('Checkbox');
-  expect(boxes.map(box => box.props.label)).toEqual(['desktopSearch', 'conversation-set-identity']);
+  expect(boxes.map(box => box.props.label)).toEqual(['desktopSearch', 'conversation-update']);
   expect(boxes[0].props.status).toBe('checked');
   await flush(() => {
     boxes[0].props.onPress();
@@ -210,7 +210,7 @@ it('checks normalized remote exclusions against advertised tools and refuses to 
   const client = createAgentDeviceRpcClient({
     peerId: 'desktop',
     createRequestId: () => 'rpc-id',
-    sendRpc: () => Promise.resolve({ groups: ['conversation-set-identity'] }),
+    sendRpc: () => Promise.resolve({ groups: ['conversation-update'] }),
   });
   const meta = { title: 'Notes', definitionId: 'custom', disabledTools: ['updateConversationIdentity', 'notAdvertised'] };
   (mobileAgentStorage.getConversationMeta as jest.Mock).mockResolvedValueOnce(meta).mockResolvedValueOnce({
@@ -223,7 +223,7 @@ it('checks normalized remote exclusions against advertised tools and refuses to 
     view = create(<ConversationSettings mode='conversation' localPeerId='phone' conversationId='conversation' client={client} getLoopService={jest.fn()} onClose={onClose} />);
   });
   const boxes = view.root.findAllByType('Checkbox');
-  expect(boxes.map(box => box.props.label)).toEqual(['conversation-set-identity']);
+  expect(boxes.map(box => box.props.label)).toEqual(['conversation-update']);
   expect(boxes[0].props.status).toBe('unchecked');
   await flush(() => {
     boxes[0].props.onPress();
@@ -247,7 +247,7 @@ it('shows legacy and split exclusions once, saves normalized choices and never c
     description: '',
     toolPolicy: { disabledTools: ['updateConversationIdentity'] },
   });
-  const groups = ['conversation-set-identity', 'conversation-send', 'conversation-trash', 'conversation-purge'];
+  const groups = ['conversation-update', 'conversation-send', 'conversation-trash', 'conversation-purge'];
   const getLoopService = jest.fn().mockResolvedValue({ getConversationToolGroups: jest.fn().mockResolvedValue(groups) });
   const appendLocalEvent = jest.spyOn(mobileAgentStorage, 'appendLocalEvent');
   await flush(() => {

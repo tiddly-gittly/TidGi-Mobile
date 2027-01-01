@@ -11,6 +11,7 @@ import {
 import { type ConversationMessageCursor, erasedConversationEvent } from 'memeloop/mobile';
 import { type DurableIdFactory } from '../SecureIdService';
 import { persistCausalClock } from './causalClock';
+import { metadataFieldWinner, normalizeResourceFields, resourceFields } from './eventProjection';
 import { type AgentSqlDatabase } from './storagePort';
 import type { CountRow, CursorRow, LocalChatMessageDraft, TimelineCheckpointBatch } from './storageShared';
 import { CURSOR_ORDER_DESC, eventToMessage, messageToEvent, normalizeLocalEventDraft, parseJson } from './storageShared';
@@ -322,13 +323,35 @@ export class MobileEventMutations {
   }
 
   public async upsertConversationMetadata(meta: ConversationMeta): Promise<void> {
+    const purged = meta.lifecycle?.state === 'purged';
+    const snapshot = purged
+      ? { ...meta, folder: undefined, wiki: undefined, resources: undefined }
+      : { ...meta, ...normalizeResourceFields(meta.conversationId, meta.originNodeId, meta) };
     await this.context.mutate(async database => {
+      const row = await database.getFirstAsync<{ metadataJson: string }>(
+        'SELECT metadataJson FROM conversations WHERE conversationId = ?',
+        [meta.conversationId],
+      );
+      const previous = row && parseJson(row.metadataJson) as ConversationMeta;
+      if (previous?.lifecycle?.state === 'purged') return;
+      // Directory snapshots have no per-field clock. They may only seed or
+      // replace another snapshot, never override a canonical event (even a clear).
+      if (previous && !purged) {
+        for (const field of resourceFields) {
+          if (snapshot[field] === undefined) {
+            if (previous[field] !== undefined) Object.assign(snapshot, { [field]: previous[field] });
+          } else if (!sameStoredValue(snapshot[field], previous[field])) {
+            const winner = await metadataFieldWinner(database, meta.conversationId, field);
+            if (winner) Object.assign(snapshot, { [field]: parseJson(winner.value) });
+          }
+        }
+      }
       await database.runAsync(
         `INSERT INTO conversations (conversationId, lastMessageTimestamp, metadataJson) VALUES (?, ?, ?)
          ON CONFLICT(conversationId) DO UPDATE SET
            lastMessageTimestamp = excluded.lastMessageTimestamp,
            metadataJson = excluded.metadataJson`,
-        [meta.conversationId, meta.lastMessageTimestamp, JSON.stringify(meta)],
+        [meta.conversationId, meta.lastMessageTimestamp, JSON.stringify(snapshot)],
       );
       const count = await database.getFirstAsync<CountRow>(
         'SELECT COUNT(*) AS count FROM messages WHERE conversationId = ? AND visible = 1',

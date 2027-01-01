@@ -60,6 +60,7 @@ interface TestNode {
 }
 interface TestView {
   root: TestNode;
+  update(element: React.ReactElement): void;
   unmount(): void;
 }
 const { create, act } = jest.requireActual<{ create: (element: React.ReactElement) => TestView; act: (work: () => Promise<void>) => Promise<void> }>(
@@ -72,7 +73,7 @@ async function flush(work: () => void) {
     await Promise.resolve();
   });
 }
-it('shows the persisted device default, allows choosing a conversation and restores new-per-entry', async () => {
+it('shows the persisted device default, allows choosing a conversation and restores most-recent entry', async () => {
   let view!: TestView;
   await flush(() => {
     view = create(<ConversationDefaultSettings />);
@@ -96,10 +97,13 @@ it('shows the persisted device default, allows choosing a conversation and resto
     view.root.findByType('List.Item').props.onPress();
   });
   expect(mockSelect).toHaveBeenCalledWith('older', true);
+  expect(view.root.findByProps({ testID: 'conversation-default-clear' }).props.children).toBe('ConversationEntry.RestoreMostRecent');
   await flush(() => {
     view.root.findByProps({ testID: 'conversation-default-clear' }).props.onPress();
+    view.update(<ConversationDefaultSettings />);
   });
   expect(mockSet).toHaveBeenCalledWith({ defaultConversationId: undefined });
+  expect(view.root.findByProps({ testID: 'conversation-default-current' }).props.children).toBe('ConversationEntry.OpenMostRecent');
   await flush(() => {
     view.unmount();
   });

@@ -1,5 +1,5 @@
 import useThrottledCallback from 'beautiful-react-hooks/useThrottledCallback';
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useState } from 'react';
 import { Dimensions, Platform, Pressable, StyleSheet, TextInput } from 'react-native';
 import { MD3Colors, ProgressBar, Text, useTheme } from 'react-native-paper';
 import { webviewPreloadedJS as ipcCatWebviewPreloadedJS } from 'react-native-postmessage-cat';
@@ -13,6 +13,7 @@ import { useConfigStore } from '../../store/config';
 import { IWikiWorkspace } from '../../store/workspace';
 import { CustomWebView } from './CustomWebview';
 import { getWindowMeta } from './getWindowMeta';
+import { LocalWikiBridge } from './localWikiBridge';
 import { onErrorHandler } from './useStreamChunksToWebView/onErrorHandler';
 import { useTiddlyWiki } from './useTiddlyWiki';
 
@@ -82,6 +83,7 @@ const styles = StyleSheet.create({
 });
 
 export interface WikiViewerProps {
+  embedded?: boolean;
   /**
    * User ask wiki to quick load. By pressing a button that show up only when `enableQuickLoad` is true.
    */
@@ -94,7 +96,7 @@ export interface WikiViewerProps {
   wikiWorkspace: IWikiWorkspace;
 }
 
-export function WikiViewer({ wikiWorkspace, webviewSideReceiver, quickLoad }: WikiViewerProps) {
+export function WikiViewer({ wikiWorkspace, webviewSideReceiver, quickLoad, embedded = false }: WikiViewerProps) {
   const theme = useTheme();
   // TODO: prevent swipe back work, then enable "use notification go back", maybe make this a config option. And let swipe go back become navigate back in the webview
   // useWikiWebViewNotification({ id: wikiWorkspace.id });
@@ -117,7 +119,7 @@ export function WikiViewer({ wikiWorkspace, webviewSideReceiver, quickLoad }: Wi
    * Register service JSB to be `window.service.xxxService`, for plugin in webView to call.
    */
   const [webViewReference, onMessageReference, registerWikiStorageServiceOnWebView, servicesOfWorkspace] = useRegisterService(wikiWorkspace);
-  useSetWebViewReferenceToService(servicesOfWorkspace, webViewReference);
+  useSetWebViewReferenceToService(servicesOfWorkspace, webViewReference, !embedded);
   // TODO: goback not seem to working
   // useHandleGoBack(webViewReference);
   /**
@@ -140,6 +142,10 @@ export function WikiViewer({ wikiWorkspace, webviewSideReceiver, quickLoad }: Wi
     servicesOfWorkspace.current?.wikiHookService.resetWebviewReceiverReady();
     void gitBackgroundSyncService.updateServerOnlineStatus();
   }, [servicesOfWorkspace, webViewKeyToReloadAfterRecycleByOS]);
+  const bridge = useMemo(
+    () => new LocalWikiBridge(wikiWorkspace.id, script => { webViewReference.current?.injectJavaScript(script); }),
+    [wikiWorkspace.id, webViewKeyToReloadAfterRecycleByOS, webViewReference],
+  );
   const { loadHtmlError, loading, streamChunksToWebViewPercentage } = useTiddlyWiki(
     wikiWorkspace,
     loaded,
@@ -147,7 +153,11 @@ export function WikiViewer({ wikiWorkspace, webviewSideReceiver, quickLoad }: Wi
     webViewKeyToReloadAfterRecycleByOS,
     quickLoad,
     servicesOfWorkspace,
+    () => { webViewReference.current?.injectJavaScript(bridge.initScript()); },
   );
+  useLayoutEffect(() => {
+    if (!loadHtmlError) return bridge.mount();
+  }, [bridge, loadHtmlError]);
   const preloadScript = useMemo(() => {
     const windowMetaScript = getWindowMeta(wikiWorkspace);
     return `
@@ -214,6 +224,7 @@ export function WikiViewer({ wikiWorkspace, webviewSideReceiver, quickLoad }: Wi
           onLoadStart={onLoadStart}
           onLoadEnd={onLoadEnd}
           onMessageReference={onMessageReference}
+          onLocalWikiMessage={bridge.onMessage}
           injectedJavaScript={preloadScript}
           triggerFullReload={triggerFullReload}
           wikiFolderLocation={wikiWorkspace.wikiFolderLocation}

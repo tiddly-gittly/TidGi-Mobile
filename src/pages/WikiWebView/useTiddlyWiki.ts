@@ -30,6 +30,7 @@ export function useTiddlyWiki(
   keyToTriggerReload: number,
   quickLoad: boolean,
   servicesOfWorkspace: RefObject<{ wikiHookService: WikiHookService; wikiStorageService: FileSystemWikiStorageService } | undefined>,
+  onWikiStreamed?: () => void,
 ) {
   const [loadHtmlError, setLoadHtmlError] = useState('');
   const tiddlersStreamReference = useRef<FileSystemTiddlersReadStream | undefined>(undefined);
@@ -108,6 +109,7 @@ export function useTiddlyWiki(
         }
         await injectHtmlAndTiddlersStore({ html: emptyHtml, tiddlersStream, setLoadHtmlError });
         if (loadRunId !== loadRunIdReference.current) return;
+        onWikiStreamed?.();
       } catch (error) {
         if (loadRunId !== loadRunIdReference.current) return;
         console.error(`[useTiddlyWiki] FATAL error:`, error, (error as Error).stack);

@@ -5,9 +5,9 @@ settings:
   excludeLinksFromLockfile: false
 
 overrides:
-  '@memeloop/libp2p': 0.6.4
-  memeloop: 0.10.1
-  '@memeloop/react-ui': 0.7.3
+  '@memeloop/libp2p': 0.6.5
+  memeloop: 0.11.0
+  '@memeloop/react-ui': 0.8.0
 
 importers:
 
@@ -20,14 +20,20 @@ importers:
         specifier: ^15.0.3
         version: 15.0.3(expo-font@14.0.11(expo@54.0.33(@babel/core@7.26.8(supports-color@8.1.1))(react-native-webview@13.15.0(react-native@0.81.5(@babel/core@7.26.8(supports-color@8.1.1))(@types/react@19.1.17)(react@19.1.0)(supports-color@8.1.1))(react@19.1.0))(react-native@0.81.5(@babel/core@7.26.8(supports-color@8.1.1))(@types/react@19.1.17)(react@19.1.0)(supports-color@8.1.1))(react@19.1.0)(supports-color@8.1.1))(react-native@0.81.5(@babel/core@7.26.8(supports-color@8.1.1))(@types/react@19.1.17)(react@19.1.0)(supports-color@8.1.1))(react@19.1.0))(react-native@0.81.5(@babel/core@7.26.8(supports-color@8.1.1))(@types/react@19.1.17)(react@19.1.0)(supports-color@8.1.1))(react@19.1.0)
       '@memeloop/ai-sdk':
-        specifier: 0.1.1
-        version: 0.1.1(memeloop@0.10.1)(supports-color@8.1.1)
+        specifier: 0.2.0
+        version: 0.2.0(memeloop@0.11.0)(supports-color@8.1.1)
       '@memeloop/libp2p':
-        specifier: 0.6.4
-        version: 0.6.4(memeloop@0.10.1)
+        specifier: 0.6.5
+        version: 0.6.5(memeloop@0.11.0)
       '@memeloop/react-ui':
-        specifier: 0.7.3
-        version: 0.7.3(95768d6761e54eabcc8f987464986bc8)
+        specifier: 0.8.0
+        version: 0.8.0(e90820a8b061b09e09780f5f819c6139)
+      '@memeloop/tiddlywiki':
+        specifier: 0.5.0
+        version: 0.5.0(memeloop@0.11.0)(tiddlywiki@5.4.1)
+      '@native-html/render':
+        specifier: 1.0.4
+        version: 1.0.4(@types/react@19.1.17)(react-native@0.81.5(@babel/core@7.26.8(supports-color@8.1.1))(@types/react@19.1.17)(react@19.1.0)(supports-color@8.1.1))(react@19.1.0)
       '@noble/ed25519':
         specifier: ^2.2.3
         version: 2.3.0
@@ -151,6 +157,9 @@ importers:
       exponential-backoff:
         specifier: ^3.1.2
         version: 3.1.2
+      fflate:
+        specifier: 0.8.2
+        version: 0.8.2
       i18next:
         specifier: ^25.2.1
         version: 25.2.1(typescript@6.0.3)
@@ -164,8 +173,8 @@ importers:
         specifier: ^4.17.21
         version: 4.17.21
       memeloop:
-        specifier: 0.10.1
-        version: 0.10.1
+        specifier: 0.11.0
+        version: 0.11.0
       p-timeout:
         specifier: ^6.1.4
         version: 6.1.4
@@ -2578,6 +2587,16 @@ packages:
   '@jridgewell/trace-mapping@0.3.9':
     resolution: {integrity: sha512-3Belt6tdc8bPgAtbcmdtNJlirVoTmEb5e2gC94PnkwEW9jI6CAHUeoG85tjWP5WquqfavoMtMwiG4P926ZKKuQ==}
 
+  '@jsamr/counter-style@2.0.2':
+    resolution: {integrity: sha512-2mXudGVtSzVxWEA7B9jZLKjoXUeUFYDDtFrQoC0IFX9/Dszz4t1vZOmafi3JSw/FxD+udMQ+4TAFR8Qs0J3URQ==}
+
+  '@jsamr/react-native-li@2.3.1':
+    resolution: {integrity: sha512-Qbo4NEj48SQ4k8FZJHFE2fgZDKTWaUGmVxcIQh3msg5JezLdTMMHuRRDYctfdHI6L0FZGObmEv3haWbIvmol8w==}
+    peerDependencies:
+      '@jsamr/counter-style': ^1.0.0 || ^2.0.0
+      react: '*'
+      react-native: '*'
+
   '@kwsites/file-exists@1.1.1':
     resolution: {integrity: sha512-m9/5YGR18lIwxSFDwfE3oA7bWuq9kdau6ugN4H2rJeyhFQZcG9AgSHkQtSD15a8WvTgfz9aikZMrKPHvbpqFiw==}
 
@@ -2641,18 +2660,18 @@ packages:
   '@libp2p/websockets@10.1.21':
     resolution: {integrity: sha512-2iItZGEfTlGFUEcFCghtlsIiQ+fBowopysBB/8ya0MvZkRic/6o9oSklWT5pWDmXtmqmbp1Dko/iLcBOhDOgFw==}
 
-  '@memeloop/ai-sdk@0.1.1':
-    resolution: {integrity: sha512-W/q5eRtHmB7yFvnO0Wym8IcOfeqfCe0vWr6w249x510j19ykv+vEMg840ng/FPfC/u2kvhoVx2bZQ/WtlD7CaA==}
+  '@memeloop/ai-sdk@0.2.0':
+    resolution: {integrity: sha512-efwYGHKtGefJntrGZ0nERnZYtrPj9XaUgDrFnRLJpv7Du1HfeOwtVJ0OMZvdrQRXRGdpMaDVZ2AJNkmPLqc56w==}
     peerDependencies:
-      memeloop: 0.10.1
+      memeloop: 0.11.0
 
-  '@memeloop/libp2p@0.6.4':
-    resolution: {integrity: sha512-w9shcI9ULpwvTGQ1Xf9bObuxAVjRA7wflZnDPR3U1Viau/KrTA7nEnN/rZirp2TYjs1xjJYVSz1fgHilVdDfDg==}
+  '@memeloop/libp2p@0.6.5':
+    resolution: {integrity: sha512-bl+/zo7iUeBfUd64x4c1Uk/DsCV68AUt7Blezttl3xVV481WenKgvG0SUR+YrKVKkhZvaYG/U+vMjrgCNrHErw==}
     peerDependencies:
-      memeloop: 0.10.1
+      memeloop: 0.11.0
 
-  '@memeloop/react-ui@0.7.3':
-    resolution: {integrity: sha512-acxZtw/WA7oTTsta0qfcg4vLl31tQ6shgajUZCEOIYu2P1HSFKdBUj28vihQldrzKYMwe5GK2kvPwuUbKBJtDA==}
+  '@memeloop/react-ui@0.8.0':
+    resolution: {integrity: sha512-zcWgr1LDXc1DKla1b5mhtw7gFIFTj62bUJU+0WohsBbobUgzZOV7lYY6TlW6rsNKIrVWkLF2QR9WrllZKKaBtQ==}
     peerDependencies:
       '@assistant-ui/react': ^0.15.16
       '@emotion/react': '>=11.0.0 <12.0.0'
@@ -2664,7 +2683,7 @@ packages:
       '@rjsf/utils': '>=6.0.0'
       '@rjsf/validator-ajv8': '>=6.0.0'
       material-ui-cron: '>=2.0.0'
-      memeloop: 0.10.1
+      memeloop: 0.11.0
       react: '>=18.0.0'
       react-dom: '>=18.0.0'
       react-native: '>=0.78.0'
@@ -2688,6 +2707,15 @@ packages:
       react-native-gifted-chat:
         optional: true
       react-native-paper:
+        optional: true
+
+  '@memeloop/tiddlywiki@0.5.0':
+    resolution: {integrity: sha512-zuYq2bFcsznFSf2x/DJKjA5/3zuS74zlY7l9QQcicwxDiIDnmYXX6DaAqcWmC30959q47MEkCXOBqO2uCZ37Nw==}
+    peerDependencies:
+      memeloop: 0.11.0
+      tiddlywiki: ^5.3.8
+    peerDependenciesMeta:
+      tiddlywiki:
         optional: true
 
   '@modern-js/tsconfig@3.0.2':
@@ -2801,6 +2829,22 @@ packages:
 
   '@napi-rs/wasm-runtime@0.2.12':
     resolution: {integrity: sha512-ZVWUcfwY4E/yPitQJl481FjFo3K22D6qF0DuFH6Y/nbnE11GY5uguDxZMGXPQ8WQ0128MXQD7TnfHyK4oWoIJQ==}
+
+  '@native-html/css-processor@2.0.2':
+    resolution: {integrity: sha512-NLkuYcsPEo9rkWz21VgfVwCVqYlczezoMeGhl7fmEs3wczCDAhf7w3Bfe40buzY4oxPEFskjgMLquLW2esswvQ==}
+    peerDependencies:
+      '@types/react': '*'
+
+  '@native-html/render@1.0.4':
+    resolution: {integrity: sha512-cWO1zCLwO3HT503OCQvTqWcQ7PWN+r1EQAegMf9PN1n9/qd0PaYXTW7XqeRssWcKllCDfGrnc778Ct3I2yqwsg==}
+    peerDependencies:
+      react: '*'
+      react-native: '*'
+
+  '@native-html/transient-render-engine@12.0.2':
+    resolution: {integrity: sha512-UF53OIjD+ILx/l6N5+srcwtXsJy7i2LUNzGGN/Abyq8vYhNsgQIoLvcGy+F9gc5jS0HN+BiSZt6fSZU4QsM14w==}
+    peerDependencies:
+      react-native: '*'
 
   '@noble/ciphers@2.4.0':
     resolution: {integrity: sha512-AnjFn0Jv92laAkvMrghlFZq4qQCIN/4DxFV/eooqtC2YTjB7kBeLMS2T9KJX4Dn+ZVXLOwK0lSgqDtx9gvxtiw==}
@@ -3924,6 +3968,9 @@ packages:
   '@types/prop-types@15.7.15':
     resolution: {integrity: sha512-F6bEyamV9jKGAFBEmlQnesRPGOQqS2+Uwi0Em15xenOxHaf2hv6L8YCVn3rPdPJOiJfPiCnLIRyvwVaqMY3MIw==}
 
+  '@types/ramda@0.31.1':
+    resolution: {integrity: sha512-Vt6sFXnuRpzaEj+yeutA0q3bcAsK7wdPuASIzR9LXqL4gJPyFw8im9qchlbp4ltuf3kDEIRmPJTD/Fkg60dn7g==}
+
   '@types/react-transition-group@4.4.12':
     resolution: {integrity: sha512-8TV6R3h2j7a91c+1DXdJi3Syo69zzIZbz7Lg5tORM5LEJG7X/E6a1V3drRyBRZq7/utz7A+c4OgYLiLcYGHG6w==}
     peerDependencies:
@@ -3968,6 +4015,9 @@ packages:
 
   '@types/trusted-types@2.0.7':
     resolution: {integrity: sha512-ScaPdn1dQczgbl0QFTeTOmVHFULt394XJgOQNoyVhZ6r2vLnMLJfBPd53SB52T/3G36VI1/g2MZaX0cwDuXsfw==}
+
+  '@types/urijs@1.19.26':
+    resolution: {integrity: sha512-wkXrVzX5yoqLnndOwFsieJA7oKM8cNkOKJtf/3vVGSUFkWDKZvFHpIl9Pvqb/T9UsawBBFMTTD8xu7sK5MWuvg==}
 
   '@types/uuid@10.0.0':
     resolution: {integrity: sha512-7gqG38EyHgyP1S+7+xomFtL+ZNHcKv6DwNaCZmJmo1vgMugyF3TCnXVg4t1uk89mLNwnLtnY3TpOpCOyp1/xHQ==}
@@ -4829,6 +4879,12 @@ packages:
     resolution: {integrity: sha512-cbGOjAptfM2LVmWhwRFHEKTPkLwNddVmuqYZQt895yXwAsWsXObCG+YN4DGQ/JBtT4GP1a1lPPdio2z413LmTg==}
     engines: {node: '>=12.20'}
 
+  character-entities-html4@1.1.4:
+    resolution: {integrity: sha512-HRcDxZuZqMx3/a+qrzxdBKBPUpxWEq9xw2OPZ3a/174ihfrQKVsFhqtthBInFy1zZ9GgZyFXOatNujm8M+El3g==}
+
+  character-entities-legacy@1.1.4:
+    resolution: {integrity: sha512-3Xnr+7ZFS1uxeiUDvV02wQ+QDbc55o97tIV5zHScSPJpcLm/r0DFPcoY3tYRp+VZukxuMeKgXYmsXQHO05zQeA==}
+
   chardet@2.1.1:
     resolution: {integrity: sha512-PsezH1rqdV9VvyNhxxOW32/d75r01NY7TQCmOqomRo15ZSOKbpTFVsfjghxo6JloQUCGnH4k1LGu0R4yCLlWQQ==}
 
@@ -5320,6 +5376,9 @@ packages:
   domutils@3.1.0:
     resolution: {integrity: sha512-H78uMmQtI2AhgDJjWeQmHwJJ2bLPD3GMmO7Zja/ZZh84wkm+4ut+IUnUdRa8uCGX88DiVx1j6FRe1XfxEgjEZA==}
 
+  domutils@3.2.2:
+    resolution: {integrity: sha512-6kZKyUajlDuqlHKVX1w7gyslj9MPIXzIFiz/rGu35uC1wMi+kMhQwGhl4lt9unC9Vb9INnY9Z3/ZA3+FhASLaw==}
+
   dot-case@3.0.4:
     resolution: {integrity: sha512-Kv5nKlh6yRrdrGvxeJ2e5y2eRUpkUosIW4A2AS38zwSz27zu7ufDwQPi5Jhs3XAlGNetl3bmnGhQsMtkKJnj3w==}
 
@@ -5407,6 +5466,10 @@ packages:
 
   entities@6.0.1:
     resolution: {integrity: sha512-aN97NXWF6AWBTahfVOIrB/NShkzi5H7F9r1s9mD3cDj4Ko5f2qhhVoYMibXF7GlLveb/D2ioWay8lxI97Ven3g==}
+    engines: {node: '>=0.12'}
+
+  entities@7.0.1:
+    resolution: {integrity: sha512-TWrgLOFUQTH994YUyl1yT4uyavY5nNB5muff+RtWaqNVCAK408b5ZnnbNAUEWLTCpum9w6arT70i1XdQ4UeOPA==}
     engines: {node: '>=0.12'}
 
   env-editor@0.4.2:
@@ -6124,6 +6187,9 @@ packages:
     resolution: {integrity: sha512-7yAQpD2UMJzLi1Dqv7qFYnPbaPx7ZfFK6PiIxQ4PfkGPyNyl2Ugx+a/umUonmKqjhM4DnfbMvdX6otXq83soQQ==}
     engines: {node: ^12.20 || >= 14.13}
 
+  fflate@0.8.2:
+    resolution: {integrity: sha512-cPJU47OaAoCbg0pBvzsgpTPhmhqI5eJjh/JIu8tPj5q+T7iLvW/JAYUqmE7KOB4R1ZyEhzBaIQpQpardBF5z8A==}
+
   figures@3.2.0:
     resolution: {integrity: sha512-yaduQFRKLXYOGgEn6AZau90j3ggSOyiqXU0F9JZfeXYhNa+Jk4X+s45A2zg5jns87GAFa34BBm2kXw4XpNcbdg==}
     engines: {node: '>=8'}
@@ -6498,6 +6564,9 @@ packages:
 
   html-parse-stringify@3.0.1:
     resolution: {integrity: sha512-KknJ50kTInJ7qIScF3jeaFRpMpE8/lfiTdzf/twXyPBLAGrLRTmkz3AdTnKeh40X8k9L2fdYwEp/42WGXIRGcg==}
+
+  htmlparser2@10.1.0:
+    resolution: {integrity: sha512-VTZkM9GWRAtEpveh7MSF6SjjrpNVNNVJfFup7xTY3UpFtm67foy9HDVXneLtFVt4pMz5kZtgNcvCniNFb1hlEQ==}
 
   htmlparser2@9.1.0:
     resolution: {integrity: sha512-5zfg6mHUoaer/97TxnGpxmbR7zJtPwIYFMZ/H5ucTlPZhKvtum05yiPK3Mgai3a0DyVxv7qYqoweaEd2nrYQzQ==}
@@ -7483,8 +7552,8 @@ packages:
   mdn-data@2.0.14:
     resolution: {integrity: sha512-dn6wd0uw5GsdswPFfsgMp5NSB0/aDe6fK94YJV/AJDYXL6HVLWBsxeq7js7Ad+mU2K9LAlwpk6kN2D5mwCPVow==}
 
-  memeloop@0.10.1:
-    resolution: {integrity: sha512-kKGvOqJpX5pi6OHO4nPoS3X1kuTOKhE/sNZ+g6YjdGYx78YG1TOg1G+w7RAd2dO4wfn4u6KvqUGteGutSRuVDQ==}
+  memeloop@0.11.0:
+    resolution: {integrity: sha512-qO0nJ/jrNr5rdr6eVpzfxya0Bws4Xr617hQKgGOIFzkCrwwCOWIvP4EFjDcVhOVaRO2VPd+D+vH7MI0QfHNQ5g==}
 
   memize@2.1.1:
     resolution: {integrity: sha512-8Nl+i9S5D6KXnruM03Jgjb+LwSupvR13WBr4hJegaaEyobvowCVupi79y2WSiWvO1mzBWxPwEYE5feCe8vyA5w==}
@@ -8299,6 +8368,9 @@ packages:
         optional: true
       '@types/react-dom':
         optional: true
+
+  ramda@0.32.0:
+    resolution: {integrity: sha512-GQWAHhxhxWBWA8oIBr1XahFVjQ9Fic6MK9ikijfd4TZHfE2+urfk+irVlR5VOn48uwMgM+loRRBJd6Yjsbc0zQ==}
 
   random-int@3.1.0:
     resolution: {integrity: sha512-h8CRz8cpvzj0hC/iH/1Gapgcl2TQ6xtnCpyOI5WvWfXf/yrDx2DOU+tD9rX23j36IF11xg1KqB9W11Z18JPMdw==}
@@ -9168,6 +9240,9 @@ packages:
   string_decoder@1.3.0:
     resolution: {integrity: sha512-hkRX8U1WjJFd8LsDJ2yQ/wWWxaopEsABU1XfkM8A+j0+85JAGppt16cr1Whg6KIbb4okU6Mql6BOj+uup/wKeA==}
 
+  stringify-entities@3.1.0:
+    resolution: {integrity: sha512-3FP+jGMmMV/ffZs86MoghGqAoqXAdxLrJP4GUdrDN1aIScYih5tuIO3eF4To5AJZ79KDZ8Fpdy7QJnK8SsL1Vg==}
+
   strip-ansi@5.2.0:
     resolution: {integrity: sha512-DuRs1gKbBqsMKIZlrffwlug8MHkcnpjs5VPmL1PAh+mA30U0DTotfDZ0d2UUsXpPmPmMMJ6W773MaA3J+lbiWA==}
     engines: {node: '>=6'}
@@ -9465,6 +9540,9 @@ packages:
       '@swc/wasm':
         optional: true
 
+  ts-toolbelt@9.6.0:
+    resolution: {integrity: sha512-nsZd8ZeNUzukXPlJmTBwUAuABDe/9qtVDelJeT/qW0ow3ZS3BsQJtNkan1802aM9Uf68/Y8ljw86Hu0h5IUW3w==}
+
   tsconfig-paths@3.15.0:
     resolution: {integrity: sha512-2Ac2RgzDe/cn48GvOe3M+o82pEFewD3UPbyoUHHdKasHwJKjds4fLXWf/Ux5kATBKN20oaFGu+jbElp1pos0mg==}
 
@@ -9565,6 +9643,9 @@ packages:
   typed-array-length@1.0.7:
     resolution: {integrity: sha512-3KS2b+kL7fsuk/eJZ7EQdnEmQoaho/r6KUef7hxvltNA5DR8NAUM+8wJMbJyZ4G9/7i3v5zPBIMN5aybAh2/Jg==}
     engines: {node: '>= 0.4'}
+
+  types-ramda@0.31.0:
+    resolution: {integrity: sha512-vaoC35CRC3xvL8Z6HkshDbi6KWM1ezK0LHN0YyxXWUn9HKzBNg/T3xSGlJZjCYspnOD3jE7bcizsp0bUXZDxnQ==}
 
   typescript-eslint@8.53.1:
     resolution: {integrity: sha512-gB+EVQfP5RDElh9ittfXlhZJdjSU4jUSTyE2+ia8CYyNvet4ElfaLlAIqDvQV9JPknKx0jQH1racTYe/4LaLSg==}
@@ -9689,6 +9770,9 @@ packages:
 
   uri-js@4.4.1:
     resolution: {integrity: sha512-7rKUyy33Q1yc98pQ1DAmLtwX109F7TIfWlW1Ydo8Wl1ii1SeHieeh0HHfPeL2fMXK6z0s8ecKs9frCuLJvndBg==}
+
+  urijs@1.19.11:
+    resolution: {integrity: sha512-HXgFDgDommxn5/bIv0cnQZsPhHDA90NPHD6+c/v21U5+Sx5hoP8+dP9IZXBU1gIfvdRfhG8cel9QNPeionfcCQ==}
 
   url-parse@1.5.10:
     resolution: {integrity: sha512-WypcfiRhfeUP9vvF0j6rw0J3hrWrw6iZv3+22h6iRMJ/8z1Tj6XfLP4DsUix5MhMPnXpiHDoKyoZ/bdCkwBCiQ==}
@@ -10005,6 +10089,10 @@ packages:
 
   xmlchars@2.2.0:
     resolution: {integrity: sha512-JZnDKK8B0RCDw84FNdDAIpZK+JuJw+s7Lz8nksI7SIuU3UXJJslUthsi+uWBUYOwPFwW7W7PRLRfUKpxjtjFCw==}
+
+  xtend@4.0.2:
+    resolution: {integrity: sha512-LKYU1iAXJXUgAXn9URjiu+MWhyUXHsvfp7mcuYm9dSUKK0/CjtrUwFAxD82/mCWbtLsGjFIad0wIsod4zrTAEQ==}
+    engines: {node: '>=0.4'}
 
   y18n@4.0.3:
     resolution: {integrity: sha512-JKhqTOwSrqNA1NY5lSztJ1GrBiUodLMmIZuLiDaMRJ+itFd+ABVE8XBjOvIWL+rSqNDC74LCSFmlb/U4UZ4hJQ==}
@@ -12601,6 +12689,14 @@ snapshots:
       '@jridgewell/resolve-uri': 3.1.2
       '@jridgewell/sourcemap-codec': 1.5.5
 
+  '@jsamr/counter-style@2.0.2': {}
+
+  '@jsamr/react-native-li@2.3.1(@jsamr/counter-style@2.0.2)(react-native@0.81.5(@babel/core@7.26.8(supports-color@8.1.1))(@types/react@19.1.17)(react@19.1.0)(supports-color@8.1.1))(react@19.1.0)':
+    dependencies:
+      '@jsamr/counter-style': 2.0.2
+      react: 19.1.0
+      react-native: 0.81.5(@babel/core@7.26.8(supports-color@8.1.1))(@types/react@19.1.17)(react@19.1.0)(supports-color@8.1.1)
+
   '@kwsites/file-exists@1.1.1(supports-color@8.1.1)':
     dependencies:
       debug: 4.4.3(supports-color@8.1.1)
@@ -12831,7 +12927,7 @@ snapshots:
       - bufferutil
       - utf-8-validate
 
-  '@memeloop/ai-sdk@0.1.1(memeloop@0.10.1)(supports-color@8.1.1)':
+  '@memeloop/ai-sdk@0.2.0(memeloop@0.11.0)(supports-color@8.1.1)':
     dependencies:
       '@ai-sdk/anthropic': 4.0.129(zod@4.6.7)
       '@ai-sdk/azure': 4.0.153(zod@4.6.7)
@@ -12847,14 +12943,14 @@ snapshots:
       '@ai-sdk/togetherai': 3.0.115(zod@4.6.7)
       '@ai-sdk/xai': 5.0.70(zod@4.6.7)
       ai: 7.1.23(zod@4.6.7)
-      memeloop: 0.10.1
+      memeloop: 0.11.0
       ollama-ai-provider-v2: 4.1.0(ai@7.1.23(zod@4.4.3))(zod@4.6.7)
       zod: 4.6.7
     transitivePeerDependencies:
       - livekit-client
       - supports-color
 
-  '@memeloop/libp2p@0.6.4(memeloop@0.10.1)':
+  '@memeloop/libp2p@0.6.5(memeloop@0.11.0)':
     dependencies:
       '@chainsafe/libp2p-noise': 17.0.0
       '@chainsafe/libp2p-yamux': 8.0.1
@@ -12874,13 +12970,13 @@ snapshots:
       '@multiformats/multiaddr-matcher': 3.0.2
       '@noble/hashes': 2.4.0
       libp2p: 3.3.11
-      memeloop: 0.10.1
+      memeloop: 0.11.0
       uint8arrays: 6.1.1
     transitivePeerDependencies:
       - bufferutil
       - utf-8-validate
 
-  '@memeloop/react-ui@0.7.3(95768d6761e54eabcc8f987464986bc8)':
+  '@memeloop/react-ui@0.8.0(e90820a8b061b09e09780f5f819c6139)':
     dependencies:
       '@assistant-ui/react': 0.15.17(@types/react@19.1.17)(immer@10.1.1)(react-dom@18.2.0(react@19.1.0))(react@19.1.0)(use-sync-external-store@1.2.2(react@19.1.0))
       '@emotion/react': 11.14.0(@types/react@19.1.17)(react@19.1.0)(supports-color@8.1.1)
@@ -12888,7 +12984,7 @@ snapshots:
       '@mui/icons-material': 9.4.0(@mui/material@9.4.0(@emotion/react@11.14.0(@types/react@19.1.17)(react@19.1.0)(supports-color@8.1.1))(@emotion/styled@11.14.1(@emotion/react@11.14.0(@types/react@19.1.17)(react@19.1.0)(supports-color@8.1.1))(@types/react@19.1.17)(react@19.1.0)(supports-color@8.1.1))(@types/react@19.1.17)(react-dom@18.2.0(react@19.1.0))(react@19.1.0))(@types/react@19.1.17)(react@19.1.0)
       '@mui/material': 9.4.0(@emotion/react@11.14.0(@types/react@19.1.17)(react@19.1.0)(supports-color@8.1.1))(@emotion/styled@11.14.1(@emotion/react@11.14.0(@types/react@19.1.17)(react@19.1.0)(supports-color@8.1.1))(@types/react@19.1.17)(react@19.1.0)(supports-color@8.1.1))(@types/react@19.1.17)(react-dom@18.2.0(react@19.1.0))(react@19.1.0)
       markdown-to-jsx: 9.8.2(react-native@0.81.5(@babel/core@7.26.8(supports-color@8.1.1))(@types/react@19.1.17)(react@19.1.0)(supports-color@8.1.1))(react@19.1.0)
-      memeloop: 0.10.1
+      memeloop: 0.11.0
       morphdom: 2.7.7
       react: 19.1.0
     optionalDependencies:
@@ -12899,6 +12995,14 @@ snapshots:
     transitivePeerDependencies:
       - solid-js
       - vue
+
+  '@memeloop/tiddlywiki@0.5.0(memeloop@0.11.0)(tiddlywiki@5.4.1)':
+    dependencies:
+      '@noble/hashes': 2.4.0
+      ajv: 8.20.0
+      memeloop: 0.11.0
+    optionalDependencies:
+      tiddlywiki: 5.4.1
 
   '@modern-js/tsconfig@3.0.2': {}
 
@@ -13021,6 +13125,41 @@ snapshots:
       '@emnapi/runtime': 1.8.1
       '@tybys/wasm-util': 0.10.1
     optional: true
+
+  '@native-html/css-processor@2.0.2(@types/react@19.1.17)':
+    dependencies:
+      '@types/react': 19.1.17
+      css-to-react-native: 3.2.0
+      csstype: 3.2.3
+
+  '@native-html/render@1.0.4(@types/react@19.1.17)(react-native@0.81.5(@babel/core@7.26.8(supports-color@8.1.1))(@types/react@19.1.17)(react@19.1.0)(supports-color@8.1.1))(react@19.1.0)':
+    dependencies:
+      '@jsamr/counter-style': 2.0.2
+      '@jsamr/react-native-li': 2.3.1(@jsamr/counter-style@2.0.2)(react-native@0.81.5(@babel/core@7.26.8(supports-color@8.1.1))(@types/react@19.1.17)(react@19.1.0)(supports-color@8.1.1))(react@19.1.0)
+      '@native-html/transient-render-engine': 12.0.2(@types/react@19.1.17)(react-native@0.81.5(@babel/core@7.26.8(supports-color@8.1.1))(@types/react@19.1.17)(react@19.1.0)(supports-color@8.1.1))
+      '@types/ramda': 0.31.1
+      '@types/urijs': 1.19.26
+      prop-types: 15.8.1
+      ramda: 0.32.0
+      react: 19.1.0
+      react-native: 0.81.5(@babel/core@7.26.8(supports-color@8.1.1))(@types/react@19.1.17)(react@19.1.0)(supports-color@8.1.1)
+      stringify-entities: 3.1.0
+      urijs: 1.19.11
+    transitivePeerDependencies:
+      - '@types/react'
+
+  '@native-html/transient-render-engine@12.0.2(@types/react@19.1.17)(react-native@0.81.5(@babel/core@7.26.8(supports-color@8.1.1))(@types/react@19.1.17)(react@19.1.0)(supports-color@8.1.1))':
+    dependencies:
+      '@native-html/css-processor': 2.0.2(@types/react@19.1.17)
+      csstype: 3.2.3
+      domelementtype: 2.3.0
+      domhandler: 5.0.3
+      domutils: 3.2.2
+      htmlparser2: 10.1.0
+      ramda: 0.32.0
+      react-native: 0.81.5(@babel/core@7.26.8(supports-color@8.1.1))(@types/react@19.1.17)(react@19.1.0)(supports-color@8.1.1)
+    transitivePeerDependencies:
+      - '@types/react'
 
   '@noble/ciphers@2.4.0': {}
 
@@ -14205,6 +14344,10 @@ snapshots:
 
   '@types/prop-types@15.7.15': {}
 
+  '@types/ramda@0.31.1':
+    dependencies:
+      types-ramda: 0.31.0
+
   '@types/react-transition-group@4.4.12(@types/react@19.1.17)':
     dependencies:
       '@types/react': 19.1.17
@@ -14250,6 +14393,8 @@ snapshots:
   '@types/triple-beam@1.3.5': {}
 
   '@types/trusted-types@2.0.7': {}
+
+  '@types/urijs@1.19.26': {}
 
   '@types/uuid@10.0.0': {}
 
@@ -15262,6 +15407,10 @@ snapshots:
 
   char-regex@2.0.2: {}
 
+  character-entities-html4@1.1.4: {}
+
+  character-entities-legacy@1.1.4: {}
+
   chardet@2.1.1: {}
 
   chokidar@3.6.0:
@@ -15793,6 +15942,12 @@ snapshots:
       domelementtype: 2.3.0
       domhandler: 5.0.3
 
+  domutils@3.2.2:
+    dependencies:
+      dom-serializer: 2.0.0
+      domelementtype: 2.3.0
+      domhandler: 5.0.3
+
   dot-case@3.0.4:
     dependencies:
       no-case: 3.0.4
@@ -15894,6 +16049,8 @@ snapshots:
   entities@4.5.0: {}
 
   entities@6.0.1: {}
+
+  entities@7.0.1: {}
 
   env-editor@0.4.2: {}
 
@@ -16958,6 +17115,8 @@ snapshots:
       node-domexception: 1.0.0
       web-streams-polyfill: 3.3.3
 
+  fflate@0.8.2: {}
+
   figures@3.2.0:
     dependencies:
       escape-string-regexp: 1.0.5
@@ -17371,6 +17530,13 @@ snapshots:
   html-parse-stringify@3.0.1:
     dependencies:
       void-elements: 3.1.0
+
+  htmlparser2@10.1.0:
+    dependencies:
+      domelementtype: 2.3.0
+      domhandler: 5.0.3
+      domutils: 3.2.2
+      entities: 7.0.1
 
   htmlparser2@9.1.0:
     dependencies:
@@ -18599,7 +18765,7 @@ snapshots:
 
   mdn-data@2.0.14: {}
 
-  memeloop@0.10.1:
+  memeloop@0.11.0:
     dependencies:
       '@types/json-schema': 7.0.15
       acorn: 8.17.0
@@ -19543,6 +19709,8 @@ snapshots:
       react-dom: 18.2.0(react@19.1.0)
     optionalDependencies:
       '@types/react': 19.1.17
+
+  ramda@0.32.0: {}
 
   random-int@3.1.0: {}
 
@@ -20562,6 +20730,12 @@ snapshots:
     dependencies:
       safe-buffer: 5.2.1
 
+  stringify-entities@3.1.0:
+    dependencies:
+      character-entities-html4: 1.1.4
+      character-entities-legacy: 1.1.4
+      xtend: 4.0.2
+
   strip-ansi@5.2.0:
     dependencies:
       ansi-regex: 4.1.1
@@ -20897,6 +21071,8 @@ snapshots:
       v8-compile-cache-lib: 3.0.1
       yn: 3.1.1
 
+  ts-toolbelt@9.6.0: {}
+
   tsconfig-paths@3.15.0:
     dependencies:
       '@types/json5': 0.0.29
@@ -21024,6 +21200,10 @@ snapshots:
       is-typed-array: 1.1.15
       possible-typed-array-names: 1.0.0
       reflect.getprototypeof: 1.0.10
+
+  types-ramda@0.31.0:
+    dependencies:
+      ts-toolbelt: 9.6.0
 
   typescript-eslint@8.53.1(eslint@9.39.2(jiti@1.21.7)(supports-color@8.1.1))(supports-color@8.1.1)(typescript@6.0.3):
     dependencies:
@@ -21160,6 +21340,8 @@ snapshots:
   uri-js@4.4.1:
     dependencies:
       punycode: 2.3.1
+
+  urijs@1.19.11: {}
 
   url-parse@1.5.10:
     dependencies:
@@ -21456,6 +21638,8 @@ snapshots:
   xmlbuilder@15.1.1: {}
 
   xmlchars@2.2.0: {}
+
+  xtend@4.0.2: {}
 
   y18n@4.0.3: {}
 

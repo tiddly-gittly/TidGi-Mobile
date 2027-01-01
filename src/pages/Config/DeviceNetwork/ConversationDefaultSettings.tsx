@@ -69,7 +69,7 @@ export function ConversationDefaultSettings() {
     <View testID='conversation-default-settings' style={styles.panel}>
       <Text variant='titleMedium'>{t('ConversationEntry.DefaultConversation')}</Text>
       <Text>{t('ConversationEntry.DefaultDescription')}</Text>
-      <Text testID='conversation-default-current'>{defaultId ? title ?? t('Loading') : t('ConversationEntry.CreateNewEveryTime')}</Text>
+      <Text testID='conversation-default-current'>{defaultId ? title ?? t('Loading') : t('ConversationEntry.OpenMostRecent')}</Text>
       <Button
         testID='conversation-default-choose'
         mode='outlined'
@@ -90,7 +90,7 @@ export function ConversationDefaultSettings() {
             useConfigStore.getState().set({ defaultConversationId: undefined });
           }}
         >
-          {t('ConversationEntry.RestoreNewEveryTime')}
+          {t('ConversationEntry.RestoreMostRecent')}
         </Button>
       )}
       {error && !open && <Text accessibilityRole='alert' style={{ color: theme.colors.error }}>{t('ConversationEntry.Error')}</Text>}

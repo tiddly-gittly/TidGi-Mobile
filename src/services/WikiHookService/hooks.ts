@@ -17,11 +17,13 @@ export function useWikiHookService(workspace: IWikiWorkspace) {
 export function useSetWebViewReferenceToService(
   servicesOfWorkspace: RefObject<{ wikiHookService: WikiHookService; wikiStorageService: FileSystemWikiStorageService } | undefined>,
   webViewReference: RefObject<WebView | null>,
+  registerAsCurrent = true,
 ) {
   useEffect(() => {
     if (servicesOfWorkspace.current !== undefined) {
       servicesOfWorkspace.current.wikiHookService.setLatestWebViewReference(webViewReference);
-      nativeService.setCurrentWikiServices(servicesOfWorkspace.current.wikiHookService, servicesOfWorkspace.current.wikiStorageService);
+      // Embedded conversation previews are not the target of OS share intents.
+      if (registerAsCurrent) nativeService.setCurrentWikiServices(servicesOfWorkspace.current.wikiHookService, servicesOfWorkspace.current.wikiStorageService);
       const workspaceId = servicesOfWorkspace.current.wikiStorageService.getWorkspace().id;
       const subscription = wikiConversationBindingChanges.subscribe(change => {
         if (change.workspaceId !== workspaceId || !webViewReference.current) return;
@@ -33,8 +35,8 @@ export function useSetWebViewReferenceToService(
       });
       return () => {
         subscription.unsubscribe();
-        nativeService.clearCurrentWikiServices();
+        if (registerAsCurrent) nativeService.clearCurrentWikiServices();
       };
     }
-  }, [webViewReference]);
+  }, [webViewReference, registerAsCurrent]);
 }

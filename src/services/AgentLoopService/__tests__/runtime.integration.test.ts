@@ -731,9 +731,9 @@ describe('Mobile real MemeLoop runtime without WebCrypto', () => {
         promptTrees: { review: [{ id: 'root', text: 'NAMED ONLY' }], other: [{ id: 'root', text: 'KEPT' }] },
         settings: { threshold: 0.5 },
       },
-      toolPolicy: { disabledTools: ['conversation-set-identity', 'run-tool-script'] },
+      toolPolicy: { disabledTools: ['conversation-update', 'run-tool-script'] },
     };
-    const delta = { workflowInputs: { scope: 'local' }, toolPolicy: { allowedTools: ['conversation-set-identity'] } };
+    const delta = { workflowInputs: { scope: 'local' }, toolPolicy: { allowedTools: ['conversation-update'] } };
     try {
       await storage.appendLocalEvent({
         conversationId,
@@ -759,7 +759,7 @@ describe('Mobile real MemeLoop runtime without WebCrypto', () => {
       expect(JSON.stringify(cleared.prepared.request.messages)).not.toContain('INHERITED PRIMARY');
       const names = cleared.prepared.request.tools?.map(tool => tool.name);
       expect(names).toContain('conversation-read-messages');
-      expect(names).not.toContain('conversation-set-identity');
+      expect(names).not.toContain('conversation-update');
       expect(names).not.toContain('run-tool-script');
       expect((await storage.getConversationMeta(conversationId))?.instanceDelta).toEqual({ ...delta, contributions: { prompts: [], promptTrees: { review: [] } } });
       expect(await storage.getAgentDefinition(definition.id)).toEqual(definition);
@@ -885,7 +885,10 @@ describe('Mobile real MemeLoop runtime without WebCrypto', () => {
     const conversationId = 'current';
     const metadata = { conversationId, kind: 'metadataPatch' as const, timestamp: 1, originNodeId: 'phone' };
     await storage.appendLocalEvent({ ...metadata, eventId: `metadata:create:${conversationId}`, patch: { title: 'New', executionPeerId: 'phone' } });
-    const tool = createMobileToolRegistry(storage, 'phone').getTool('conversation-set-identity') as ConversationTool['execute'];
+    const tools = createMobileToolRegistry(storage, 'phone');
+    const read = tools.getTool('conversation-get') as ConversationTool['execute'];
+    await expect(read({}, { conversationId, signal: controller.signal })).resolves.toMatchObject({ result: { title: 'New', resources: [], wiki: null } });
+    const tool = tools.getTool('conversation-update') as ConversationTool['execute'];
     const update = (input: Record<string, unknown>) => tool(input, { conversationId, signal: controller.signal });
     await expect(update({ title: 'Other', conversationId: 'other' })).rejects.toThrow();
     await expect(update({})).rejects.toThrow();
@@ -918,7 +921,7 @@ describe('Mobile real MemeLoop runtime without WebCrypto', () => {
       });
       const signal = new AbortController().signal;
       const options = await readConversationOptions(storage, persona, signal, () => Promise.resolve(service));
-      expect(options.tools).toEqual(expect.arrayContaining(['conversation-set-identity', 'conversation-read-messages', 'agent-delegate']));
+      expect(options.tools).toEqual(expect.arrayContaining(['conversation-get', 'conversation-update', 'conversation-read-messages', 'agent-delegate']));
       const preview = await service.preparePromptPreview(persona, 'test', signal);
       expect(preview.prepared.request.tools?.map(tool => tool.name)).toEqual(['run-tool-script']);
     } finally {
@@ -953,7 +956,7 @@ describe('Mobile real MemeLoop runtime without WebCrypto', () => {
                 await tools.call('conversation-read-messages', {conversationId: 'limited', tail: 1});
                 let identity;
                 try {
-                  identity = await tools.call('conversation-set-identity', {title: 'Do not overwrite', shortName: '「小助手」'});
+                  identity = await tools.call('conversation-update', {title: 'Do not overwrite', shortName: '「小助手」'});
                 } catch (error) {
                   identity = error.message;
                 }
@@ -1040,7 +1043,7 @@ describe('Mobile real MemeLoop runtime without WebCrypto', () => {
       if (!result) throw new Error(`Missing script result: ${JSON.stringify(requests[1]?.messages.at(-1))}`);
       expect(result).toMatchObject({ found: ['conversation-read-messages'], described: 'conversation-read-messages' });
       expect(result).toMatchObject({ identity: { updated: { shortName: '小助手' }, protectedFields: ['title'] } });
-      expect(result.names).toContain('conversation-set-identity');
+      expect(result.names).toContain('conversation-update');
       expect(result.names).toContain('conversation-read-messages');
       expect(result.names).toContain('agent-delegate');
       for (const id of disabledTools) {
@@ -1055,20 +1058,20 @@ describe('Mobile real MemeLoop runtime without WebCrypto', () => {
       expect(other.definition.toolPolicy).toBeUndefined();
       expect(other.definition.workflowInputs).toBeUndefined();
       const enabled = await readConversationOptions(storage, conversationId, signal, () => Promise.resolve(service));
-      await saveConversationOptions(storage, { ...enabled, disabledTools: ['conversation-set-identity'] }, 'phone', 'disable-identity');
+      await saveConversationOptions(storage, { ...enabled, disabledTools: ['conversation-update'] }, 'phone', 'disable-identity');
       const reenabled = await service.preparePromptPreview(conversationId, 'disabled', signal);
-      expect(reenabled.definition.toolPolicy).toEqual({ disabledTools: ['conversation-set-identity'], options: optionalHook });
+      expect(reenabled.definition.toolPolicy).toEqual({ disabledTools: ['conversation-update'], options: optionalHook });
       expect(names(reenabled.prepared.request)).toEqual(['run-tool-script']);
       expect((await service.sendMessage(conversationId, 'disabled')).state).toBe('completed');
       const disabled = results.at(1);
       if (!disabled) throw new Error(`Missing second script result: ${JSON.stringify(requests[3]?.messages.at(-1))}`);
-      expect(disabled.names).not.toContain('conversation-set-identity');
-      expect(disabled.identity).toBe('Unknown script tool: conversation-set-identity');
+      expect(disabled.names).not.toContain('conversation-update');
+      expect(disabled.identity).toBe('Unknown script tool: conversation-update');
       const latest = await readConversationOptions(storage, conversationId, signal, () => Promise.resolve(service));
-      await saveConversationOptions(storage, { ...latest, disabledTools: ['run-tool-script', 'conversation-set-identity'] }, 'phone', 'native');
+      await saveConversationOptions(storage, { ...latest, disabledTools: ['run-tool-script', 'conversation-update'] }, 'phone', 'native');
       const native = await service.preparePromptPreview(conversationId, 'test', signal);
       expect(names(native.prepared.request)).not.toContain('run-tool-script');
-      expect(names(native.prepared.request)).not.toContain('conversation-set-identity');
+      expect(names(native.prepared.request)).not.toContain('conversation-update');
       expect(names(native.prepared.request)).toEqual(expect.arrayContaining(disabledTools));
       await storage.appendLocalEvent({ kind: 'metadataPatch', conversationId, originNodeId: 'desktop', timestamp: 2, eventId: 'remote-clear', patch: { disabledTools: [] } });
       const cleared = await service.preparePromptPreview(conversationId, 'test', signal);
@@ -1105,7 +1108,7 @@ describe('Mobile real MemeLoop runtime without WebCrypto', () => {
             type: 'tool-call',
             toolName: 'run-tool-script',
             toolCallId: 'try-once',
-            input: { source: `export default ({tools}) => tools.call('conversation-set-identity', {title: 'Never replay'})` },
+            input: { source: `export default ({tools}) => tools.call('conversation-update', {title: 'Never replay'})` },
           };
           yield { type: 'finish', finishReason: 'tool-calls' };
           return;

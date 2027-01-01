@@ -10,6 +10,7 @@ interface CustomWebViewProps {
   injectedJavaScript: string;
   onLoadEnd?: () => void;
   onLoadStart?: () => void;
+  onLocalWikiMessage: (data: string) => boolean;
   onMessageReference: RefObject<(event: WebViewMessageEvent) => void>;
   preferredLanguage: string | undefined | null;
   reloadingKey: string | number;
@@ -32,6 +33,7 @@ export class CustomWebView extends Component<CustomWebViewProps> {
       onLoadEnd,
       onLoadStart,
       onMessageReference,
+      onLocalWikiMessage,
       injectedJavaScript,
       wikiFolderLocation,
       useFileProtocol,
@@ -92,7 +94,9 @@ export class CustomWebView extends Component<CustomWebViewProps> {
         }}
         onLoadEnd={onLoadEnd}
         onLoadStart={onLoadStart}
-        onMessage={onMessageReference.current}
+        onMessage={event => {
+          if (!onLocalWikiMessage(event.nativeEvent.data)) onMessageReference.current(event);
+        }}
         ref={webViewReference}
         webviewDebuggingEnabled={true /* Open chrome://inspect/#devices , or Development menu on Safari to debug the WebView. https://github.com/react-native-webview/react-native-webview/blob/master/docs/Debugging.md#debugging-webview-contents */}
         // renderToHardwareTextureAndroid={androidHardwareAcceleration}

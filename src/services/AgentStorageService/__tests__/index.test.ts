@@ -221,9 +221,9 @@ describe('MobileAgentStorage', () => {
 
   const storage = () => new MobileAgentStorage(() => Promise.resolve(database));
 
-  it.each(['conversation-set-identity', 'updateConversationIdentity'])('enforces stored %s denial despite a user reset and explicit local selection', async toolId => {
+  it('enforces stored conversation-update denial despite a user reset and explicit local selection', async () => {
     const current = storage();
-    const definition = { id: 'restricted', name: 'Restricted', description: '', toolPolicy: { disabledTools: [toolId] } };
+    const definition = { id: 'restricted', name: 'Restricted', description: '', toolPolicy: { disabledTools: ['conversation-update'] } };
     await current.appendLocalEvent({
       conversationId: 'restricted-chat',
       originNodeId: 'phone',
@@ -234,14 +234,16 @@ describe('MobileAgentStorage', () => {
         definitionId: definition.id,
         executionPeerId: 'phone',
         disabledTools: [],
-        instanceDelta: { toolPolicy: { allowedTools: ['conversation-set-identity'], disabledTools: [] } },
+        instanceDelta: { toolPolicy: { allowedTools: ['conversation-update'], disabledTools: [] } },
       },
     });
     await database.runAsync('INSERT INTO definitions (id, definitionJson) VALUES (?, ?)', [definition.id, JSON.stringify(definition)]);
     expect(await current.getAgentDefinition(definition.id)).toStrictEqual(definition);
     expect(await current.listAgentDefinitions()).toStrictEqual([definition]);
-    await expect(current.updateConversationIdentityFromTool('restricted-chat', 'phone', { shortName: 'Blocked' })).rejects.toThrow('disabled');
-    expect(await current.getConversationMeta('restricted-chat')).not.toHaveProperty('shortName');
+    await expect(current.updateConversationFromTool('restricted-chat', 'phone', { shortName: 'Blocked', resources: [] })).rejects.toThrow('conversation-update is disabled');
+    const meta = await current.getConversationMeta('restricted-chat');
+    expect(meta).not.toHaveProperty('shortName');
+    expect(meta).not.toHaveProperty('resources');
   });
 
   it('refuses incompatible SQLite definitions instead of translating them during lookup or enumeration', async () => {
@@ -2653,6 +2655,104 @@ it('converges on the execution host despite out-of-order metadata, sync relays a
   expect(await remote.getConversationMeta('conversation-1')).toMatchObject({ title: 'Updated', executionPeerId: 'desktop' });
 });
 
+describe('conversation resources', () => {
+  const conversationId = 'conversation-1';
+  const draft = { kind: 'metadataPatch' as const, timestamp: 1, originNodeId: 'desktop', conversationId };
+  const folder = { nodeId: 'desktop', path: 'D:/Project' };
+  const wiki = { nodeId: 'other', workspaceId: 'notes' };
+  const resources = [{ type: 'folder' as const, ...folder }, { type: 'wiki' as const, ...wiki, name: 'Notes' }];
+  const defaults = { folder, wiki, resources };
+  const clear = { folder: null, wiki: null, resources: [] };
+  const create = () => new MobileAgentStorage(() => Promise.resolve(createTestDatabase()));
+
+  it('relays each host reference and explicit resets independently of late pages and message reprojection', async () => {
+    const source = create();
+    const relay = create();
+    const target = create();
+    const page = async (store: MobileAgentStorage) =>
+      (await mainConversationSyncStorage(store).getConversationEventPage(conversationId, { direction: 'forward', limit: 50 })).items;
+    await source.appendLocalEvent({
+      ...draft,
+      eventId: 'initial',
+      patch: { ...defaults, isUserInitiated: true, resources: [{ ...resources[0], name: 'old' }, ...resources] },
+    });
+    await mainConversationSyncStorage(relay).insertEventsIfAbsent(await page(source));
+    expect(await relay.getConversationMeta(conversationId)).toMatchObject(defaults);
+    await relay.appendLocalEvent({ ...draft, originNodeId: 'phone', eventId: 'unbind', patch: { folder: null, resources: [] } });
+    await relay.appendLocalEvent({ ...draft, originNodeId: 'phone', eventId: 'unselect', patch: { wiki: null } });
+    const events = await page(relay);
+    const destination = mainConversationSyncStorage(target);
+    await destination.insertEventsIfAbsent(events.filter(event => event.eventId === 'unbind'));
+    await destination.insertEventsIfAbsent(events.filter(event => event.eventId === 'initial'));
+    expect(await target.getConversationMeta(conversationId)).toMatchObject({ folder: null, wiki, resources: [] });
+    await destination.insertEventsIfAbsent(events);
+    await target.insertMessagesIfAbsent([message('tail', 6)]);
+    await target.insertMessagesIfAbsent([message('earlier', 5)]);
+    const meta = (await target.getConversationMeta(conversationId))!;
+    expect(meta).toMatchObject(clear);
+    await target.upsertConversationMetadata({ ...meta, ...defaults, originClock: 999 });
+    expect(await target.getConversationMeta(conversationId)).toMatchObject(clear);
+    const list = await target.listConversationsPage({ limit: 10, maxBytes: 100_000 });
+    expect(list).toMatchObject({ items: [clear] });
+  });
+
+  it('breaks Lamport ties by node and event ID, not arrival order, sequence or timestamp', async () => {
+    const high = { ...draft, eventId: 'z', originNodeId: 'z', originSequence: 1, lamportClock: 3, patch: { wiki: null } };
+    const lower = { ...high, eventId: 'a', originSequence: 2, timestamp: 900, patch: { folder: null, wiki } };
+    const first = { ...high, eventId: 'start', originNodeId: 'a', timestamp: 1000, patch: defaults };
+    for (const events of [[high, lower, first], [first, lower, high]]) {
+      const store = create();
+      await store.insertEventsIfAbsent(events);
+      expect(await store.getConversationMeta(conversationId)).toMatchObject({ folder: null, wiki: null, resources });
+    }
+  });
+
+  it('uses snapshots only as fallbacks and rejects invalid resource lists atomically', async () => {
+    const store = create();
+    await store.appendMessage(message('root', 1));
+    const base = (await store.getConversationMeta(conversationId))!;
+    const renamed = { ...resources[0], name: 'Project' };
+    await store.upsertConversationMetadata({ ...base, ...defaults, resources: [...resources, renamed] });
+    await store.upsertConversationMetadata({ ...base, wiki: null });
+    expect(await store.getConversationMeta(conversationId)).toMatchObject({ folder, wiki: null, resources: [renamed, resources[1]] });
+    await expect(store.upsertConversationMetadata({ ...base, ...clear, resources: [{ ...renamed, nodeId: '' }] })).rejects.toThrow();
+    await store.appendLocalEvent({ ...draft, eventId: 'override', patch: { wiki } });
+    await store.upsertConversationMetadata({ ...base, ...clear });
+    expect(await store.getConversationMeta(conversationId)).toMatchObject({ ...clear, wiki });
+  });
+
+  it.each([defaults, clear])('forks a durable independent resource patch: %j', async patch => {
+    const store = create();
+    await store.appendMessage(message('source', 1));
+    await store.appendLocalEvent({ ...draft, eventId: 'choice', patch });
+    const { sourceRevision } = await store.loadConversationEditSource(conversationId, 'source');
+    await store.forkConversation({
+      conversationId,
+      messageId: 'source',
+      sourceRevision,
+      requestId: 'branch-request',
+      targetConversationId: 'branch',
+      replacementMessageId: 'edited',
+      text: 'replacement',
+    }, 'phone');
+    await store.appendLocalEvent({ ...draft, eventId: 'later', patch: { wiki: { ...wiki, workspaceId: 'new' } } });
+    expect(await store.getConversationMeta('branch')).toMatchObject(patch);
+    const branch = await store.getConversationEventPage('branch', { direction: 'forward', limit: 10 });
+    expect(branch.items[0]).toMatchObject({ kind: 'metadataPatch', patch });
+  });
+
+  it('updates resources alongside protected names without appending duplicate events', async () => {
+    const store = create();
+    await store.appendLocalEvent({ ...draft, eventId: 'manual', patch: { title: 'Manual' } });
+    const change = () => store.updateConversationFromTool(conversationId, 'desktop', { ...defaults, title: 'Generated' });
+    expect(await change()).toMatchObject({ updated: defaults, protectedFields: ['title'] });
+    expect(await change()).toEqual({ updated: {}, protectedFields: ['title'] });
+    expect((await store.getConversationEventPage(conversationId, { direction: 'forward', limit: 10 })).items).toHaveLength(2);
+    await store.updateConversationFromTool(conversationId, 'desktop', clear);
+    expect(await store.getConversationMeta(conversationId)).toMatchObject({ ...clear, title: 'Manual' });
+  });
+});
+
 it('relays main conversation tool choices independently of local settings and clears them even when old pages arrive late', async () => {
   const source = new MobileAgentStorage(() => Promise.resolve(createTestDatabase()));
   const relay = new MobileAgentStorage(() => Promise.resolve(createTestDatabase()));
@@ -2664,15 +2764,15 @@ it('relays main conversation tool choices independently of local settings and cl
     eventId: 'initial',
     patch: { isUserInitiated: true, title: 'Main', instanceDelta: { workflowInputs: { private: 'local' } } },
   });
-  await source.appendLocalEvent({ ...draft, eventId: 'disable', patch: { disabledTools: ['conversation-set-avatar', 'conversation-set-identity'] } });
+  await source.appendLocalEvent({ ...draft, eventId: 'disable', patch: { disabledTools: ['conversation-get', 'conversation-update'] } });
   const page = async (storage: MobileAgentStorage) =>
     (await mainConversationSyncStorage(storage).getConversationEventPage(conversationId, { direction: 'forward', limit: 50 })).items;
   const first = await page(source);
   expect(first[0]).toMatchObject({ patch: { title: 'Main' } });
   expect(first[0]).not.toHaveProperty('patch.instanceDelta');
   await mainConversationSyncStorage(relay).insertEventsIfAbsent(first);
-  expect((await relay.getConversationMeta(conversationId))?.disabledTools).toEqual(['conversation-set-avatar', 'conversation-set-identity']);
-  await expect(relay.updateConversationIdentityFromTool(conversationId, 'phone', { shortName: 'Blocked' })).rejects.toThrow('disabled');
+  expect((await relay.getConversationMeta(conversationId))?.disabledTools).toEqual(['conversation-get', 'conversation-update']);
+  await expect(relay.updateConversationFromTool(conversationId, 'phone', { shortName: 'Blocked' })).rejects.toThrow('conversation-update is disabled');
   await relay.appendLocalEvent({ ...draft, eventId: 'clear', originNodeId: 'phone', patch: { disabledTools: [] } });
   await relay.appendLocalEvent({ ...draft, eventId: 'rename', originNodeId: 'phone', patch: { title: 'Manual' } });
   const forwarded = await page(relay);
@@ -2684,19 +2784,19 @@ it('relays main conversation tool choices independently of local settings and cl
     ...draft,
     originNodeId: 'local',
     eventId: 'model',
-    patch: { instanceDelta: { toolPolicy: { disabledTools: ['conversation-set-identity'] } } },
+    patch: { instanceDelta: { toolPolicy: { disabledTools: ['conversation-update'] } } },
   });
   await target.insertMessagesIfAbsent([message('tail', 6)]);
   await target.insertMessagesIfAbsent([message('earlier', 5)]);
   expect(await target.getConversationMeta(conversationId)).toMatchObject({ disabledTools: [], title: 'Manual' });
-  await expect(target.updateConversationIdentityFromTool(conversationId, 'local', { shortName: 'Still blocked' })).rejects.toThrow('disabled');
+  await expect(target.updateConversationFromTool(conversationId, 'local', { shortName: 'Still blocked' })).rejects.toThrow('conversation-update is disabled');
   await target.appendLocalEvent({
     ...draft,
     originNodeId: 'local',
     eventId: 'clear-local-policy',
     patch: { instanceDelta: { toolPolicy: { disabledTools: [] } } },
   });
-  await expect(target.updateConversationIdentityFromTool(conversationId, 'local', { shortName: 'Allowed' })).resolves.toMatchObject({ updated: { shortName: 'Allowed' } });
+  await expect(target.updateConversationFromTool(conversationId, 'local', { shortName: 'Allowed' })).resolves.toMatchObject({ updated: { shortName: 'Allowed' } });
   expect(await target.getConversationMeta(conversationId)).toMatchObject({ title: 'Manual', shortName: 'Allowed' });
 });
 

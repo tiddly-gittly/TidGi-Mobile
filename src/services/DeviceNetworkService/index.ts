@@ -9,6 +9,7 @@ import {
   signDeviceIdentityPayload,
   WIKI_GIT_PROTOCOL,
 } from '@memeloop/libp2p/browser';
+import { wikiWebRpc } from '@memeloop/tiddlywiki/web';
 import { randomUUID } from 'expo-crypto';
 import * as SecureStore from 'expo-secure-store';
 import {
@@ -41,7 +42,13 @@ import {
   type TrustedDeviceRecord,
   WORKSPACE_IMPORT_RPC_REGISTRATIONS,
 } from 'memeloop/device-network';
-import { ARTIFACT_STREAM_PROTOCOL, createConversationArtifactProvider } from 'memeloop/device-network/portable';
+import {
+  ARTIFACT_STREAM_PROTOCOL,
+  createConversationArtifactProvider,
+  createPairedScriptDevices,
+  isScriptToolsRpcMethod,
+  SCRIPT_TOOLS_RPC_REGISTRATIONS,
+} from 'memeloop/device-network/portable';
 
 import { readConversationAttachmentChunk, SettingsInbox, settingsOfferMethod } from 'memeloop/mobile';
 import { useWorkspaceStore } from '../../store/workspace';
@@ -301,7 +308,7 @@ export class DeviceNetworkService {
       identity,
       capabilities,
       trustStore: this.trustStore,
-      rpcMethods: [...WORKSPACE_IMPORT_RPC_REGISTRATIONS, profileMethod, settingsOfferMethod],
+      rpcMethods: [...WORKSPACE_IMPORT_RPC_REGISTRATIONS, ...SCRIPT_TOOLS_RPC_REGISTRATIONS, profileMethod, settingsOfferMethod, wikiWebRpc],
       rpcHandler: async request => {
         // This built-in agent method is already validated by the transport. Do not expose a runtime.
         if (request.method === AGENT_DEVICE_RPC_METHODS.getAttachmentChunk) {
@@ -701,6 +708,15 @@ export class DeviceNetworkService {
     if (grant || !peer || peer.revokedAt !== undefined || peer.locallyUnpaired) throw new Error('device_not_trusted');
   }
 
+  public pairedScriptDevices(localNodeId: string) {
+    return createPairedScriptDevices({
+      localNodeId,
+      getTrustedDevice: peerId => this.core?.getTrustedDevice(peerId),
+      listDevices: () => this.listDevices(),
+      sendRpc: (peerId, method, parameters, options) => this.sendRpc(peerId, method, parameters, options),
+    });
+  }
+
   public async sendRpc<T>(
     peerId: string,
     method: string,
@@ -708,13 +724,14 @@ export class DeviceNetworkService {
     options: DeviceStreamOptions = {},
   ): Promise<T> {
     const core = this.requireCore();
-    assertDeviceRpcRequest(method, parameters, [...WORKSPACE_IMPORT_RPC_REGISTRATIONS, settingsOfferMethod]);
+    assertDeviceRpcRequest(method, parameters, [...WORKSPACE_IMPORT_RPC_REGISTRATIONS, ...SCRIPT_TOOLS_RPC_REGISTRATIONS, settingsOfferMethod, wikiWebRpc]);
     if (
+      isScriptToolsRpcMethod(method) || method === wikiWebRpc.method ||
       method === AGENT_DEVICE_RPC_METHODS.getAttachmentChunk || method === AGENT_DEVICE_RPC_METHODS.beginAttachmentUpload ||
       method === AGENT_DEVICE_RPC_METHODS.uploadAttachmentChunk || method === AGENT_DEVICE_RPC_METHODS.commitAttachmentUpload
     ) {
       this.requireAttachmentPeer(peerId, options.presentedGrant);
-      // Never acquire a cloud grant for file transfer, even if the trust record changes mid-call.
+      // Script tools, Wiki requests and file transfers require a local pairing, never a cloud grant.
       const result = await core.sendRpc<T>(peerId, method, parameters, { signal: options.signal });
       this.requireAttachmentPeer(peerId);
       return result;

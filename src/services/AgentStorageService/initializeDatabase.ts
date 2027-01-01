@@ -38,6 +38,8 @@ export async function initializeAgentDatabase(database: AgentSqlDatabase): Promi
       ON conversation_events (conversationId, originNodeId, originSequence, eventId);
     CREATE INDEX IF NOT EXISTS conversation_events_tombstone
       ON conversation_events (conversationId, targetTurnId) WHERE kind = 'tombstone';
+    CREATE INDEX IF NOT EXISTS conversation_events_metadata_order
+      ON conversation_events (conversationId, lamportClock DESC, originNodeId DESC, eventId DESC) WHERE kind = 'metadataPatch';
     CREATE TABLE IF NOT EXISTS messages (
       conversationId TEXT NOT NULL,
       messageId TEXT NOT NULL,

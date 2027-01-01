@@ -1,4 +1,37 @@
 {
+  "AgentResources": {
+    "LoadFailed": "无法加载资源，请检查设备连接和访问权限。",
+    "Retry": "重试",
+    "NoWikis": "这台设备上没有知识库。",
+    "ChooseFolder": "选择文件夹",
+    "UseFolder": "使用此文件夹",
+    "ParentFolder": "上一级",
+    "MoreFolders": "加载更多文件夹",
+    "ThisPhone": "这台手机",
+    "OpenWiki": "打开知识库",
+    "AttachWiki": "附加知识库",
+    "AttachFolder": "附加文件夹",
+    "SetDefault": "设为默认",
+    "SaveFailed": "未能保存更改，请确认当前关联的资源后重试。",
+    "Default": "当前对话默认使用",
+    "ClearDefault": "跟随执行设备",
+    "Attached": "已附加到当前对话",
+    "Remove": "移除",
+    "Device": "设备",
+    "Unavailable": "{{device}} 暂时不可用。",
+    "Attach": "附加到对话",
+    "Cancel": "取消"
+  },
+  "AgentWiki": {
+    "ChooseExisting": "未找到知识库，请选择已有的本地知识库。",
+    "More": "添加附件或打开知识库",
+    "Open": "打开知识库",
+    "Attach": "附加知识库",
+    "Folder": "附加文件夹",
+    "Resize": "调整分屏宽度",
+    "Back": "返回对话",
+    "Default": "默认知识库"
+  },
   "WorkspaceDirectory": {
     "ImportFromComputer": "从电脑导入",
     "ScanAlternative": "或扫描二维码",
@@ -1302,10 +1335,10 @@
   "ConversationEntry": {
     "Title": "为对话绑定入口",
     "DefaultConversation": "本机默认对话",
-    "DefaultDescription": "选择从本机聊天入口打开的对话。不设置默认对话时，每次进入都会新建对话。",
-    "CreateNewEveryTime": "每次新建对话",
+    "DefaultDescription": "选择在本机打开聊天时进入的对话。未设置默认对话或默认对话不可用时，打开最近的对话。只有列表为空时才会自动新建对话。",
+    "OpenMostRecent": "打开最近的对话",
     "ChooseConversation": "选择对话",
-    "RestoreNewEveryTime": "恢复每次新建对话",
+    "RestoreMostRecent": "改为打开最近的对话",
     "MissingConversation": "所选对话已不可用",
     "Error": "未能更新对话入口，请重试。",
     "EmptyConversations": "暂无对话"

@@ -63,7 +63,8 @@ jest.mock('react-native', () => ({
 }));
 jest.mock('memeloop/mobile', () => ({
   LatestModelRequests: jest.requireActual<typeof import('memeloop/mobile')>('memeloop/mobile').LatestModelRequests,
-  conversationIdentityTool: jest.requireActual<typeof import('memeloop/mobile')>('memeloop/mobile').conversationIdentityTool,
+  conversationGetTool: jest.requireActual<typeof import('memeloop/mobile')>('memeloop/mobile').conversationGetTool,
+  conversationUpdateTool: jest.requireActual<typeof import('memeloop/mobile')>('memeloop/mobile').conversationUpdateTool,
   createAttachmentImageToolHost: () => ({ canGenerateImage: () => false, updateAvatar: jest.fn() }),
   createConversationInboxCoordinator: () => ({
     deliverMention: jest.fn().mockResolvedValue(undefined),

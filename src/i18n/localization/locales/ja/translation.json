@@ -1,4 +1,37 @@
 {
+  "AgentResources": {
+    "LoadFailed": "読み込めませんでした。接続とアクセス権を確認してください。",
+    "Retry": "再試行",
+    "NoWikis": "このデバイスにウィキはありません。",
+    "ChooseFolder": "フォルダーを選択",
+    "UseFolder": "このフォルダーを使用",
+    "ParentFolder": "上の階層へ",
+    "MoreFolders": "さらに読み込む",
+    "ThisPhone": "この端末",
+    "OpenWiki": "ウィキを開く",
+    "AttachWiki": "ウィキを追加",
+    "AttachFolder": "フォルダーを追加",
+    "SetDefault": "デフォルトに設定",
+    "SaveFailed": "保存できませんでした。現在の設定を確認して再試行してください。",
+    "Default": "この会話のデフォルト",
+    "ClearDefault": "実行デバイスに従う",
+    "Attached": "この会話に追加済み",
+    "Remove": "外す",
+    "Device": "デバイス",
+    "Unavailable": "{{device}} は現在利用できません。",
+    "Attach": "会話に追加",
+    "Cancel": "キャンセル"
+  },
+  "AgentWiki": {
+    "ChooseExisting": "既存のローカルウィキを選択してください。",
+    "More": "添付またはウィキを開く",
+    "Open": "ウィキを開く",
+    "Attach": "ウィキを追加",
+    "Folder": "フォルダーを追加",
+    "Resize": "分割表示の幅を調整",
+    "Back": "会話に戻る",
+    "Default": "デフォルトのウィキ"
+  },
   "WorkspaceDirectory": {
     "ImportFromComputer": "パソコンからインポート",
     "ScanAlternative": "またはQRコードをスキャン",
@@ -1302,10 +1335,10 @@
   "ConversationEntry": {
     "Title": "会話の入口を追加",
     "DefaultConversation": "この端末の既定の会話",
-    "DefaultDescription": "この端末のチャットから開く会話を選択します。設定しない場合は、開くたびに新しい会話を作成します。",
-    "CreateNewEveryTime": "毎回新しい会話を作成",
+    "DefaultDescription": "この端末でチャットを開いたときに表示する会話を選びます。既定の会話が未設定または利用できない場合は、直近の会話を開きます。一覧が空のときだけ新しい会話を作成します。",
+    "OpenMostRecent": "直近の会話を開く",
     "ChooseConversation": "会話を選択",
-    "RestoreNewEveryTime": "毎回新しい会話を作成する設定に戻す",
+    "RestoreMostRecent": "直近の会話を開く設定に戻す",
     "MissingConversation": "選択した会話は利用できなくなりました",
     "Error": "会話の入口を更新できませんでした。もう一度お試しください。",
     "EmptyConversations": "会話はまだありません"

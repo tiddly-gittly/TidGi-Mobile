@@ -1,4 +1,4 @@
-import { conversationIdentityTool, effectiveToolPolicy, lifecycleConversationIds, type MessageDetailPageRequest } from 'memeloop/mobile';
+import { type ConversationResources, conversationUpdateTool, effectiveToolPolicy, lifecycleConversationIds, type MessageDetailPageRequest } from 'memeloop/mobile';
 import { MobileAttachmentCache } from './attachmentCache';
 import { MobileAttachmentReader } from './attachmentReader';
 import { MobileAttachmentSync } from './attachmentSync';
@@ -8,7 +8,7 @@ import { MobileConversationInboxStore } from './conversationInboxStore';
 import { MobileConversationObservers } from './conversationObservers';
 import { MobileConversationQueries } from './conversationQueries';
 import { MobileEventMutations } from './eventMutations';
-import { metadataFieldWinner, MobileEventProjection } from './eventProjection';
+import { metadataFieldWinner, MobileEventProjection, normalizeResourceFields, resourceFields } from './eventProjection';
 import { MobileEventQueries } from './eventQueries';
 import { initializeAgentDatabase } from './initializeDatabase';
 import { MobileMessageDetails } from './messageDetails';
@@ -16,6 +16,7 @@ import { MobileMessagePages } from './messagePages';
 import { MobileMessageWindow } from './messageWindow';
 import { personaSwitchDelta } from './personaSwitch';
 import { MobileRunStore } from './runStore';
+import { sameStoredValue } from './storedJson';
 import { MobileTimelineProjection } from './timelineProjection';
 import { MobileTimelineQueries } from './timelineQueries';
 
@@ -86,8 +87,9 @@ export { MOBILE_AGENT_DATABASE_NAME } from './storageShared';
 import type { LocalChatMessageDraft } from './storageShared';
 import { defaultDatabaseFactory, MOBILE_ATTACHMENT_CHUNK_BYTES, parseJson } from './storageShared';
 
-type ConversationIdentityPatch = Partial<Pick<ConversationMeta, 'title' | 'shortName'>>;
-const identityToolNamespace = 'metadata:identity-tool';
+type ConversationToolPatch = Partial<Pick<ConversationMeta, 'title' | 'shortName'>> & ConversationResources;
+// Shared with CLI storage: this event prefix distinguishes generated names from manual edits.
+const toolEventNamespace = 'metadata:identity-tool';
 
 /** SQLite storage for indexed conversation events, messages, attachments, and execution state. */
 export class MobileAgentStorage implements FullAgentStorage, AtomicAgentRetryStore, AttachmentUploadStore {
@@ -483,26 +485,32 @@ export class MobileAgentStorage implements FullAgentStorage, AtomicAgentRetrySto
     return event;
   }
 
-  public async updateConversationIdentityFromTool(conversationId: string, originNodeId: string, input: ConversationIdentityPatch, signal?: AbortSignal) {
-    const updated: ConversationIdentityPatch = {};
-    const protectedFields: Array<keyof ConversationIdentityPatch> = [];
+  public async updateConversationFromTool(conversationId: string, originNodeId: string, input: ConversationToolPatch, signal?: AbortSignal) {
+    const updated: ConversationToolPatch = {};
+    const protectedFields: Array<'title' | 'shortName'> = [];
     // Serialize the ownership check with manual edits, sync and the resulting event.
     await this.mutate(async database => {
       signal?.throwIfAborted();
       const row = await database.getFirstAsync<{ metadataJson: string }>('SELECT metadataJson FROM conversations WHERE conversationId = ?', [conversationId]);
       const meta = row && parseJson(row.metadataJson) as ConversationMeta;
       if (!meta || (meta.lifecycle?.state ?? 'active') !== 'active' || (meta.executionPeerId ?? originNodeId) !== originNodeId) {
-        throw new Error('Conversation is unavailable for naming');
+        throw new Error('Conversation is unavailable for update');
       }
       const definition = await mobileDefinition(this, meta.definitionId);
       const policy = effectiveToolPolicy(definition?.toolPolicy, instanceOverrides(meta.instanceDelta).toolPolicy, meta.disabledTools);
-      if (policy?.disabledTools?.includes(conversationIdentityTool.toolId)) throw new Error(`${conversationIdentityTool.toolId} is disabled`);
+      if (policy?.disabledTools?.includes(conversationUpdateTool.toolId)) throw new Error(`${conversationUpdateTool.toolId} is disabled`);
+      const resources = normalizeResourceFields(conversationId, originNodeId, input);
+      for (const field of resourceFields) {
+        if (resources[field] !== undefined && !sameStoredValue(meta[field], resources[field])) {
+          Object.assign(updated, { [field]: resources[field] });
+        }
+      }
       for (const field of ['title', 'shortName'] as const) {
         const value = input[field];
         if (value === undefined) continue;
         const winner = await metadataFieldWinner(database, conversationId, field);
         const replaceable = winner
-          ? winner.eventId === `metadata:create:${conversationId}` || winner.eventId.startsWith(`${identityToolNamespace}:`)
+          ? winner.eventId === `metadata:create:${conversationId}` || winner.eventId.startsWith(`${toolEventNamespace}:`)
           : field === 'shortName';
         if (!replaceable || winner?.value !== meta[field]) protectedFields.push(field);
         else if (value !== meta[field]) updated[field] = value;
@@ -511,7 +519,7 @@ export class MobileAgentStorage implements FullAgentStorage, AtomicAgentRetrySto
       if (!Object.keys(updated).length) return;
       const event = await this.eventProjection.appendLocalEventInTransaction(database, {
         conversationId,
-        eventId: this.idFactory(identityToolNamespace),
+        eventId: this.idFactory(toolEventNamespace),
         kind: 'metadataPatch',
         originNodeId,
         timestamp: Date.now(),

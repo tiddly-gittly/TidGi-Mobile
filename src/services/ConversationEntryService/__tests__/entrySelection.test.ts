@@ -3,20 +3,31 @@ import { conversationIdFromUrl, selectConversationEntry } from '../entrySelectio
 describe('conversation entry selection', () => {
   const exists = jest.fn((id: string) => Promise.resolve(['default', 'linked'].includes(id)));
   const create = jest.fn(() => Promise.resolve('fresh'));
+  const entry = { recentConversationId: 'recent', exists, create };
   beforeEach(() => jest.clearAllMocks());
   it('explicit Wiki conversation overrides device default', async () => {
-    await expect(selectConversationEntry({ requestedConversationId: 'linked', defaultConversationId: 'default', exists, create })).resolves.toBe('linked');
+    await expect(selectConversationEntry({ ...entry, requestedConversationId: 'linked', defaultConversationId: 'default' })).resolves.toBe('linked');
     expect(create).not.toHaveBeenCalled();
   });
-  it('opens a configured existing default and creates each time when unset', async () => {
-    await expect(selectConversationEntry({ defaultConversationId: 'default', exists, create })).resolves.toBe('default');
-    await selectConversationEntry({ exists, create });
-    await selectConversationEntry({ exists, create });
-    expect(create).toHaveBeenCalledTimes(2);
+  it('opens a valid device default before the most recent conversation', async () => {
+    await expect(selectConversationEntry({ ...entry, defaultConversationId: 'default' })).resolves.toBe('default');
+    expect(create).not.toHaveBeenCalled();
   });
-  it('uses a fresh conversation for a removed default but does not redirect a broken explicit link', async () => {
-    await expect(selectConversationEntry({ defaultConversationId: 'gone', exists, create })).resolves.toBe('fresh');
-    await expect(selectConversationEntry({ requestedConversationId: 'gone', defaultConversationId: 'default', exists, create })).rejects.toThrow('conversation_not_found');
+  it.each([undefined, 'gone'])('reuses the first active conversation on repeated entry with default %s', async defaultConversationId => {
+    for (let visit = 0; visit < 4; visit++) {
+      await expect(selectConversationEntry({ ...entry, defaultConversationId })).resolves.toBe('recent');
+    }
+    expect(create).not.toHaveBeenCalled();
+  });
+  it('creates only when empty and reuses that conversation on the next visit', async () => {
+    const first = await selectConversationEntry({ ...entry, defaultConversationId: 'gone', recentConversationId: undefined });
+    expect(first).toBe('fresh');
+    await expect(selectConversationEntry({ ...entry, recentConversationId: first })).resolves.toBe(first);
+    expect(create).toHaveBeenCalledTimes(1);
+  });
+  it('does not redirect a broken explicit link or create a conversation', async () => {
+    await expect(selectConversationEntry({ ...entry, requestedConversationId: 'gone', defaultConversationId: 'default' })).rejects.toThrow('conversation_not_found');
+    expect(create).not.toHaveBeenCalled();
   });
   it('decodes portable Wiki links without leaking into other URL routes', () => {
     expect(conversationIdFromUrl('tidgi://agent?conversationId=chat%20%E4%B8%80')).toBe('chat 一');

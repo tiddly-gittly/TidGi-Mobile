@@ -8,6 +8,7 @@ import {
   type ConversationEventCursor,
   type ConversationEventDraft,
   type ConversationMeta,
+  type ConversationResources,
   type GetConversationEventPageOptions,
   normalizeCanonicalConversationEvent,
   projectConversationMessageForList,
@@ -24,6 +25,7 @@ import {
   eventCursorPredicate,
   eventToMessage,
   MESSAGE_DISPLAY_ITEM_BYTE_LIMIT,
+  normalizeLocalEventDraft,
   parseJson,
   requireOriginNodeId,
   strictJson,
@@ -41,15 +43,32 @@ interface MobileEventProjectionContext {
   bumpConversationListRevision(database: AgentSqlDatabase): Promise<void>;
 }
 
-/** Use the same per-field winner for projection and for protecting user-selected names. */
-export function metadataFieldWinner(database: AgentSqlDatabase, conversationId: string, field: 'title' | 'shortName' | 'executionPeerId' | 'disabledTools') {
+export const resourceFields = ['folder', 'wiki', 'resources'] as const;
+
+/** Reuse the mobile canonical validator and list normalization without persisting a synthetic event. */
+export function normalizeResourceFields(conversationId: string, originNodeId: string, input: ConversationResources): ConversationResources {
+  if (!resourceFields.some(field => input[field] !== undefined)) return {};
+  const draft = normalizeLocalEventDraft({
+    kind: 'metadataPatch',
+    conversationId,
+    originNodeId,
+    eventId: 'metadata:resources',
+    timestamp: 1,
+    patch: { folder: input.folder, wiki: input.wiki, resources: input.resources },
+  });
+  if (draft.kind !== 'metadataPatch') throw new Error('invalid_conversation_resources');
+  return draft.patch;
+}
+
+/** Missing keys don't compete. json_type returns 'null' for an explicit reset and SQL NULL for omission. */
+export function metadataFieldWinner(database: AgentSqlDatabase, conversationId: string, field: 'title' | 'shortName' | 'executionPeerId' | 'disabledTools' | keyof ConversationResources) {
   const path = `$.patch.${field}`;
   return database.getFirstAsync<{ eventId: string; value: string }>(
-    `SELECT eventId, json_extract(eventJson, ?) AS value
+    `SELECT eventId, coalesce(json_extract(eventJson, ?), 'null') AS value
      FROM conversation_events WHERE conversationId = ? AND kind = 'metadataPatch'
-       AND json_type(eventJson, ?) = ?
+       AND json_type(eventJson, ?) IS NOT NULL
      ORDER BY lamportClock DESC, originNodeId DESC, eventId DESC LIMIT 1`,
-    [path, conversationId, path, field === 'disabledTools' ? 'array' : 'text'],
+    [path, conversationId, path],
   );
 }
 
@@ -282,10 +301,11 @@ export class MobileEventProjection {
       const winner = await metadataFieldWinner(database, event.conversationId, field);
       if (winner) patchWithoutSourceChannel[field] = winner.value;
     }
-    // An empty array is a clear, not an absent field. Never use instanceDelta's clock here.
-    if (event.patch.disabledTools !== undefined) {
-      const winner = await metadataFieldWinner(database, event.conversationId, 'disabledTools');
-      if (winner) patchWithoutSourceChannel.disabledTools = parseJson(winner.value) as string[];
+    // Defaults and the ordered attachment list have independent clocks, including null and [].
+    for (const field of ['disabledTools', ...resourceFields] as const) {
+      if (event.patch[field] === undefined) continue;
+      const winner = await metadataFieldWinner(database, event.conversationId, field);
+      if (winner) Object.assign(patchWithoutSourceChannel, { [field]: parseJson(winner.value) });
     }
     const existingWithoutDeletedSource = { ...existing };
     if (sourceChannel === null) delete existingWithoutDeletedSource.sourceChannel;
