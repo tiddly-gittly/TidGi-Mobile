@@ -1111,13 +1111,6 @@
     }
   },
   "AgentChat": {
-    "RemoteTools": {
-      "Show": "Show remote tool calls",
-      "More": "Load more calls",
-      "Hide": "Hide remote tool calls",
-      "Empty": "No tool calls · Close",
-      "Retry": "Retry loading calls"
-    },
     "Trash": "Trash",
     "MoveToTrash": "Move to trash",
     "Restore": "Restore",
@@ -1197,6 +1190,11 @@
     "CompletedWork": "Completed work · {{steps}} steps",
     "ToolGroup": "{{steps}} tool calls",
     "LoadedToolCalls": "{{count}} loaded tool calls",
+    "ToolScript": "Run tool script",
+    "ViewParentCall": "View parent call",
+    "DirectToolCalls": "Nested calls: {{count}}",
+    "ToolHistoryWindow": "Scroll to see earlier or later calls.",
+    "ToolHistoryFailed": "Could not load call history. Try again.",
     "ToolInput": "Command / arguments",
     "ToolResult": "Result",
     "ToolInputTruncated": "Arguments exceed the preview limit. Open details for more.",

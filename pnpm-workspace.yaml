@@ -5,7 +5,7 @@ packages:
 overrides:
   '@memeloop/libp2p': 0.6.5
   memeloop: 0.11.0
-  '@memeloop/react-ui': 0.8.0
+  '@memeloop/react-ui': 0.8.1-beta.0
 
 allowBuilds:
   '@ipshipyard/node-datachannel': true
@@ -21,7 +21,7 @@ allowBuilds:
 
 minimumReleaseAgeExclude:
   - memeloop@0.11.0
-  - '@memeloop/react-ui@0.8.0'
+  - '@memeloop/react-ui@0.8.0 || 0.8.1-beta.0'
   - '@memeloop/libp2p@0.6.5'
   - '@memeloop/ai-sdk@0.2.0'
   - '@memeloop/tiddlywiki@0.5.0'

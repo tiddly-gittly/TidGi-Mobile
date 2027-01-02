@@ -6,7 +6,7 @@ Tap a tiddler link in a rendered reply to open that tiddler in the wiki that ren
 
 Opening Chat uses an explicit conversation link first, then the device's configured default, then the most recent conversation. A new conversation is created only when the list is empty or you press **New conversation**.
 
-**Show remote tool calls** fetches the selected turn from the device that produced the reply. Main conversation sync keeps only the transcript, so the original device must be reachable to inspect its tool history. Expanding a turn does not add the tool output to the phone's database.
+Remote tool calls appear in the same cards and work groups as local calls. When a reply becomes visible the phone fetches a first page from the device that produced it. Expand the group and scroll to continue. The original device must be reachable; neither the tool output nor its paging cursors are written into the phone's transcript.
 
 **Attach wiki** and **Attach folder** save references to conversation metadata. **Set as default** also changes the conversation's preferred location. **Follow execution device** clears the override, not the attachment. Removing a reference never deletes a folder or a wiki. A reference identifies a device and a location, not a copy of its content. Android folder URIs are local to the phone.
 

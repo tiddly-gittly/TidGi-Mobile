@@ -997,13 +997,6 @@
     }
   },
   "AgentChat": {
-    "RemoteTools": {
-      "Show": "リモートのツール呼び出しを表示",
-      "More": "さらに読み込む",
-      "Hide": "ツール呼び出しを閉じる",
-      "Empty": "ツール呼び出しなし · 閉じる",
-      "Retry": "再読み込み"
-    },
     "Trash": "ゴミ箱",
     "MoveToTrash": "ゴミ箱に移動",
     "Restore": "復元",
@@ -1089,6 +1082,11 @@
     "CompletedWork": "完了 · {{steps}} ステップ",
     "ToolGroup": "{{steps}} 回のツール呼び出し",
     "LoadedToolCalls": "読み込み済みのツール呼び出し {{count}} 回",
+    "ToolScript": "ツールスクリプトを実行",
+    "ViewParentCall": "親の呼び出しを表示",
+    "DirectToolCalls": "子の呼び出し {{count}} 回",
+    "ToolHistoryWindow": "スクロールして前後の呼び出しを表示します。",
+    "ToolHistoryFailed": "呼び出し履歴を読み込めませんでした。もう一度お試しください。",
     "ToolInput": "コマンド / 引数",
     "ToolResult": "結果",
     "ToolInputTruncated": "引数がプレビューの上限を超えています。詳細を開いて確認してください。",

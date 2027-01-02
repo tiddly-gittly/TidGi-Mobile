@@ -1089,13 +1089,6 @@
     }
   },
   "AgentChat": {
-    "RemoteTools": {
-      "Show": "查看远端工具调用",
-      "More": "加载更多工具调用",
-      "Hide": "收起远端工具调用",
-      "Empty": "本轮没有工具调用 · 收起",
-      "Retry": "重新加载工具调用"
-    },
     "Trash": "回收站",
     "MoveToTrash": "移到回收站",
     "Restore": "恢复会话",
@@ -1175,6 +1168,11 @@
     "CompletedWork": "已完成 · {{steps}} 步",
     "ToolGroup": "{{steps}} 次工具调用",
     "LoadedToolCalls": "已载入 {{count}} 次工具调用",
+    "ToolScript": "运行工具脚本",
+    "ViewParentCall": "查看上级调用",
+    "DirectToolCalls": "{{count}} 次子调用",
+    "ToolHistoryWindow": "滚动查看更早或更晚的调用。",
+    "ToolHistoryFailed": "调用记录载入失败，请重试。",
     "ToolInput": "命令 / 参数",
     "ToolResult": "结果",
     "ToolInputTruncated": "参数超出预览范围，请打开详情查看。",

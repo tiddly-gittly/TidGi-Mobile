@@ -93,7 +93,6 @@ import { useWorkflowAvailability } from './useLocalGoalAvailability';
 import { useMobileExecutionSnapshot } from './useMobileExecutionSnapshot';
 import { useMobileParticipants } from './useMobileParticipants';
 import { useRemoteConversationSync } from './useRemoteConversationSync';
-import { useRemoteTurnTools } from './useRemoteTurnTools';
 import { useSessionResource } from './useSessionResource';
 
 const DEFAULT_AGENT_DEFINITION_ID = 'memeloop:general-assistant';
@@ -519,17 +518,14 @@ function AgentChatSessionView({
     ready: Boolean(snapshot.agent) && !snapshot.loading,
     onConversationChange,
   });
-  const remoteTools = useRemoteTurnTools(baseAdapter.messages, localPeerId, remoteClient, loadMessageDetail);
-  const renderReply = useCallback((message: ConversationMessageListProjection, streaming: boolean) => (
-    <>
-      {!streaming && remoteTools.disclosure(message)}
-      {renderAssistantText(message, streaming)}
-    </>
-  ), [renderAssistantText, remoteTools.disclosure]);
+  const remoteToolHistory = useMemo(() => ({
+    localPeerId,
+    client: remoteClient,
+    detail: (peerId: string) => createMessageTextDetailLoader((request, options) => readAgentRpcMessageDetailPage(remoteClient(peerId), request, options)),
+  }), [localPeerId, remoteClient]);
   const adapter = useMemo(() => ({
     ...baseAdapter,
-    messages: remoteTools.messages,
-    loadMessageDetail: remoteTools.detail,
+    remoteToolHistory,
     participants,
     composerDraft,
     isRunning: baseAdapter.isRunning || ['queued', 'running', 'cancelling'].includes(executionSnapshot.status),
@@ -563,8 +559,7 @@ function AgentChatSessionView({
     composerDraft,
     participantError,
     baseAdapter,
-    remoteTools.messages,
-    remoteTools.detail,
+    remoteToolHistory,
     editing,
     conversationId,
     executionAdapter,
@@ -601,6 +596,11 @@ function AgentChatSessionView({
     completedWork: (steps: number) => t('AgentChat.CompletedWork', { steps }),
     toolGroup: (steps: number) => t('AgentChat.ToolGroup', { steps }),
     loadedToolCalls: (count: number) => t('AgentChat.LoadedToolCalls', { count }),
+    toolScript: t('AgentChat.ToolScript'),
+    viewParentCall: t('AgentChat.ViewParentCall'),
+    directToolCalls: (count: number) => t('AgentChat.DirectToolCalls', { count }),
+    toolHistoryWindow: t('AgentChat.ToolHistoryWindow'),
+    toolHistoryFailed: t('AgentChat.ToolHistoryFailed'),
     toolInput: t('AgentChat.ToolInput'),
     toolResult: t('AgentChat.ToolResult'),
     toolInputTruncated: t('AgentChat.ToolInputTruncated'),
@@ -759,7 +759,7 @@ function AgentChatSessionView({
         <WikiTextProvider renderWiki={renderWiki} onOpen={setWiki}>
           <NativeAgentChatView
             adapter={adapter}
-            renderAssistantText={renderReply}
+            renderAssistantText={renderAssistantText}
             renderAttachmentAction={action => <ResourceMenu {...action} onSelect={setResourceMode} />}
             renderComposerSelectors={({ disabled }) =>
               isFocused && activeExecutionTargetId === LOCAL_EXECUTION_TARGET_ID && snapshot.agent?.agentDefId
