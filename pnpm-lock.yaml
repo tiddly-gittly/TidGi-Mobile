@@ -7,7 +7,7 @@ settings:
 overrides:
   '@memeloop/libp2p': 0.6.5
   memeloop: 0.11.0
-  '@memeloop/react-ui': 0.8.1-beta.0
+  '@memeloop/react-ui': 0.8.1-beta.1
 
 importers:
 
@@ -26,8 +26,8 @@ importers:
         specifier: 0.6.5
         version: 0.6.5(memeloop@0.11.0)
       '@memeloop/react-ui':
-        specifier: 0.8.1-beta.0
-        version: 0.8.1-beta.0(e90820a8b061b09e09780f5f819c6139)
+        specifier: 0.8.1-beta.1
+        version: 0.8.1-beta.1(e90820a8b061b09e09780f5f819c6139)
       '@memeloop/tiddlywiki':
         specifier: 0.5.0
         version: 0.5.0(memeloop@0.11.0)(tiddlywiki@5.4.1)
@@ -2670,8 +2670,8 @@ packages:
     peerDependencies:
       memeloop: 0.11.0
 
-  '@memeloop/react-ui@0.8.1-beta.0':
-    resolution: {integrity: sha512-nfnvdxiMOQG/X2o2mrB6PhCAMDa0leMWewvDrRmRlAJGkqkO+Sn6U/SXVMH6mZJmwr66dRpu4ZEvGhyjnDv+zg==}
+  '@memeloop/react-ui@0.8.1-beta.1':
+    resolution: {integrity: sha512-EfNuLkCXkmzUykb/2Ia2FSNlyL/0D/zvSwyXtprHzW/JrGZsYb0RVKLCbt14Sxnc+COHwzXUNT3U/pk6MPtfUg==}
     peerDependencies:
       '@assistant-ui/react': ^0.15.16
       '@emotion/react': '>=11.0.0 <12.0.0'
@@ -12976,7 +12976,7 @@ snapshots:
       - bufferutil
       - utf-8-validate
 
-  '@memeloop/react-ui@0.8.1-beta.0(e90820a8b061b09e09780f5f819c6139)':
+  '@memeloop/react-ui@0.8.1-beta.1(e90820a8b061b09e09780f5f819c6139)':
     dependencies:
       '@assistant-ui/react': 0.15.17(@types/react@19.1.17)(immer@10.1.1)(react-dom@18.2.0(react@19.1.0))(react@19.1.0)(use-sync-external-store@1.2.2(react@19.1.0))
       '@emotion/react': 11.14.0(@types/react@19.1.17)(react@19.1.0)(supports-color@8.1.1)

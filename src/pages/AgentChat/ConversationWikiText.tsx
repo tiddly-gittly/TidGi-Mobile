@@ -69,11 +69,13 @@ function WikiTextBubble({ message, render, streaming }: {
   render?: WikiTextRenderer;
 }) {
   const { colors } = useTheme();
-  // Gifted Chat reserves 8dp outside the row, 60dp on the opposite side
-  // and 10dp padding per side. Measure HTML at its final width even during
+  // Both gutters are 8dp and body padding is 10dp per side.
+  // Measure HTML at its final width even during
   // Yoga's intrinsic-size pass; otherwise long lists leave a blank tail.
-  const width = Math.max(0, useContext(ChatPaneWidth) - 88);
-  const preview = useWikiTextPreview(render, message.content, streaming, undefined, undefined, message.messageId);
+  const width = Math.max(0, useContext(ChatPaneWidth) - 2 * (8 + 10));
+  // Completed replies are snapshots. Cache by renderer, message and exact
+  // source, without invalidating historical replies on Wiki edits.
+  const preview = useWikiTextPreview(render, message.content, streaming, 0, undefined, message.messageId);
   const html = preview?.stale ? undefined : preview?.html;
   const source = useMemo(() => ({ html: html ?? '' }), [html]);
   return (
